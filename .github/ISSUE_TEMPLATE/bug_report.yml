@@ -8,7 +8,7 @@ body:
       value: |
         感谢反馈！语音问题通常与运行环境（桌面端或浏览器、麦克风权限、扬声器外放/耳机、所选朗读引擎）直接相关，填写下方信息有助于快速复现和定位。
         请勿粘贴任何真实 API Key、访问令牌或私人对话敏感内容。
-        注：本仓库是 Hotline fork，当前安装基线包名与诊断键名仍沿用 dsh-voice-mode；下文版本和日志键名的说明暂未随 fork 改名。
+        注：本仓库是 Hotline fork，包名与诊断键名已改为 dsh-hotline；旧 dsh-voice-mode 设置不迁移，下文版本和日志键名以 Hotline 为准。
 
   - type: textarea
     id: what-happened
@@ -125,7 +125,7 @@ body:
 
         In the affected conversation, enter Voice Mode and click **Copy diagnostics** in the status bar above the chat input. To show the bar, use **Settings → Voice Mode → Display & interaction**. Paste the snapshot here.
 
-        如需详细阶段日志，可在浏览器控制台执行 `localStorage.setItem('dsh-voice-mode.telemetry','1')`，刷新后复现并粘贴 `[dsh-voice]` 开头的日志。提交前请检查并删除私人内容。
+        如需详细阶段日志，可在浏览器控制台执行 `localStorage.setItem('dsh-hotline.telemetry','1')`，刷新后复现并粘贴 `[hotline]` 开头的日志。提交前请检查并删除私人内容。
       render: text
     validations:
       required: false

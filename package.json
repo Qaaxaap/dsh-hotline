@@ -1,30 +1,30 @@
 {
-  "name": "dsh-voice-mode",
+  "name": "dsh-hotline",
   "version": "0.7.55",
   "description": "DSH 语音插件：本地流式语音识别输入、按住说话、回复朗读、实时字幕与发声打断（含 VITS/Kokoro/Edge/OpenAI/MiMo）。",
   "author": {
-    "name": "qishuilalala",
-    "url": "https://github.com/qishuilalala"
+    "name": "Qaaxaap",
+    "url": "https://github.com/Qaaxaap"
   },
   "license": "MIT",
   "type": "module",
-  "main": "./plugin/dsh-voice-mode/lib/index.js",
-  "types": "./plugin/dsh-voice-mode/lib/index.d.ts",
+  "main": "./plugin/dsh-hotline/lib/index.js",
+  "types": "./plugin/dsh-hotline/lib/index.d.ts",
   "exports": {
-    ".": "./plugin/dsh-voice-mode/lib/index.js",
-    "./client": "./plugin/dsh-voice-mode/lib/client.js",
-    "./cordis.patch.yml": "./plugin/dsh-voice-mode/cordis.patch.yml",
-    "./locale/*.json": "./plugin/dsh-voice-mode/locale/*.json",
+    ".": "./plugin/dsh-hotline/lib/index.js",
+    "./client": "./plugin/dsh-hotline/lib/client.js",
+    "./cordis.patch.yml": "./plugin/dsh-hotline/cordis.patch.yml",
+    "./locale/*.json": "./plugin/dsh-hotline/locale/*.json",
     "./package.json": "./package.json"
   },
-  "icon": "./plugin/dsh-voice-mode/icon.svg",
+  "icon": "./plugin/dsh-hotline/icon.svg",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/qishuilalala/dsh-voice-mode.git"
+    "url": "git+https://github.com/Qaaxaap/dsh-hotline.git"
   },
-  "homepage": "https://github.com/qishuilalala/dsh-voice-mode#readme",
+  "homepage": "https://github.com/Qaaxaap/dsh-hotline#readme",
   "bugs": {
-    "url": "https://github.com/qishuilalala/dsh-voice-mode/issues"
+    "url": "https://github.com/Qaaxaap/dsh-hotline/issues"
   },
   "engines": {
     "node": ">=18.0.0",
@@ -55,7 +55,7 @@
   ],
   "dsh": {
     "bundle": {
-      "patch": "./plugin/dsh-voice-mode/cordis.patch.yml"
+      "patch": "./plugin/dsh-hotline/cordis.patch.yml"
     },
     "client": {
       "platform": "web",
@@ -73,6 +73,6 @@
     }
   },
   "scripts": {
-    "prepublishOnly": "node -e \"console.error('不要在仓库根目录发布：npm 包在 plugin/dsh-voice-mode 下发布。'); process.exit(1)\""
+    "prepublishOnly": "node -e \"console.error('不要在仓库根目录发布：npm 包在 plugin/dsh-hotline 下发布。'); process.exit(1)\""
   }
 }

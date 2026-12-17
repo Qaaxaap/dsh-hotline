@@ -3,10 +3,10 @@
 const fs = require('node:fs')
 const sherpa_onnx = require(process.env.SHERPA_ONNX || 'sherpa-onnx')
 
-// 模型目录：默认取 dsh-voice-mode 的模型缓存，可用 SHERPA_MODEL_DIR 覆盖
+// 模型目录：默认取 dsh-hotline 的模型缓存，可用 SHERPA_MODEL_DIR 覆盖
 const M =
   process.env.SHERPA_MODEL_DIR ||
-  `${process.env.HOME}/.cache/dsh-voice-mode/models/csukuangfj/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30`
+  `${process.env.HOME}/.cache/dsh-hotline/models/csukuangfj/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30`
 const rec = sherpa_onnx.createOnlineRecognizer({
   modelConfig: {
     transducer: {

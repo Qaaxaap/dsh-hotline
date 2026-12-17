@@ -7,12 +7,12 @@ async function main() {
   })
   const page = await browser.newPage()
   page.on('request', (r) => {
-    if (r.url().includes('/voice-mode/toggle')) {
+    if (r.url().includes('/hotline/toggle')) {
       console.log('[req] toggle body:', r.postData()?.slice(0, 200))
     }
   })
   page.on('response', async (r) => {
-    if (r.url().includes('/voice-mode/toggle')) {
+    if (r.url().includes('/hotline/toggle')) {
       console.log('[resp] toggle status:', r.status(), 'body:', (await r.text()).slice(0, 200))
     }
   })

@@ -22,4 +22,4 @@ jobs:
         with:
           node-version: 22
       - name: Synthesize one sentence via the shipped lib/msedge-tts.cjs
-        run: node plugin/dsh-voice-mode/scripts/probe-edge-tts.mjs
+        run: node plugin/dsh-hotline/scripts/probe-edge-tts.mjs

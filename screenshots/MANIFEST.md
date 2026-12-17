@@ -10,11 +10,11 @@
 > **2026-09-19 实测更新**：S01 / S02 已用 `screenshots/scripts/capture-live.mjs` **真实驱动 dsh Web UI** 落盘（1600×1600@2x，仅截设置对话框，不含左侧会话列表）。
 > ⚠️ 此前的 `S01-install-config-7fields.png` 经查实为 **401 鉴权失败页**（白底 "authentication required"），并非真实截图，已删除；旧 `capture.mjs` 只 `goto()` 后截整页、无法把界面带到目标状态，故当时截到的是错误页。新脚本 `capture-live.mjs` 真实驱动 UI（点开 设置 → 插件 → 展开语音模式）并**裁到对话框**（避免泄露侧边栏会话标题）。
 > 其余截图为 `模板 + 待真机`，仍待人工补拍。
-> **另有演示 GIF（非上表 10 项）**：`plugin/dsh-voice-mode/assets/demo-voice-flow.gif` —— 由 `screenshots/scripts/capture-demo.mjs` 覆写 `getUserMedia` 注入真实语音驱动**完整真实链路**录得（转写 → 自动发送 → 朗读 + 字幕），再用 `make-demo-gif.py` 合成；已裁掉左侧会话列表。
+> **另有演示 GIF（非上表 10 项）**：`plugin/dsh-hotline/assets/demo-voice-flow.gif` —— 由 `screenshots/scripts/capture-demo.mjs` 覆写 `getUserMedia` 注入真实语音驱动**完整真实链路**录得（转写 → 自动发送 → 朗读 + 字幕），再用 `make-demo-gif.py` 合成；已裁掉左侧会话列表。
 
 | ID | 标题 | 步骤 | 预期 | 工具 | 状态 |
 |---|---|---|---|---|---|
-| S01 | 安装成功 + config 4 字段 | 1 | `curl /voice-mode/config` 返回 senseITN / captionFontSize / captionMaxWidth / backchannelYield 全部非 null | `capture-live.mjs` + curl | ✅ 已实测落盘 |
+| S01 | 安装成功 + config 4 字段 | 1 | `curl /hotline/config` 返回 senseITN / captionFontSize / captionMaxWidth / backchannelYield 全部非 null | `capture-live.mjs` + curl | ✅ 已实测落盘 |
 | S02 | 设置面板中文标签 | 2 | 「字幕字号」「字幕宽度」等中文标签 | `capture-live.mjs` | ✅ 已实测落盘 |
 | S05 | 字幕 24px + 90vw | 5 | 浮层字号 2 倍 + 宽度 90vw | Playwright | 模板 + 实测可跑 |
 | S06 | 让位语义「嗯」跳句 | 6 | TTS 立即停止 + 字幕同步丢帧 | Playwright + 麦克风 | 模板 + 待真机 |
@@ -27,7 +27,7 @@
 
 ## 无需麦克风可实测（S01 / S02 已由 capture-live.mjs 自动完成；S05 / S09 / S11 / S12 待补）
 
-- **S01 / S02**：`capture-live.mjs` 已自动化——打开 设置 → 插件（→ 展开「语音模式」），并裁到对话框截屏；S01 同时用 Node 原生 `fetch` 校验 `/voice-mode/config` 的 4 个字段并打印结果。
+- **S01 / S02**：`capture-live.mjs` 已自动化——打开 设置 → 插件（→ 展开「语音模式」），并裁到对话框截屏；S01 同时用 Node 原生 `fetch` 校验 `/hotline/config` 的 4 个字段并打印结果。
 - **S05 / S09 / S11 / S12**：需要界面处于特定状态（S05 字幕调到「特大」、S09 引擎下载进行中、S11 红色 toast 显示中、S12 状态条 notice 显示中）。当前两个脚本都不会模拟这些交互，若要自动化需在 `capture-live.mjs` 里补对应点击步骤。
 
 ## 运行方式

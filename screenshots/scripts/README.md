@@ -35,7 +35,7 @@ DSH_TOKEN="$TOKEN" node screenshots/scripts/capture-live.mjs --all
 
 ```bash
 # 1) 生成语音素材（不随仓库分发）
-mkdir -p /tmp/demo-speech && cd plugin/dsh-voice-mode && node -e "
+mkdir -p /tmp/demo-speech && cd plugin/dsh-hotline && node -e "
 import('msedge-tts').then(async (m) => {
   const t = new m.MsEdgeTTS();
   await t.setMetadata('zh-CN-XiaoxiaoNeural', m.OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
@@ -83,7 +83,7 @@ node screenshots/scripts/capture.mjs --all      # 全部 10 张（待真机的�
 
 | ID | 截图前的人工操作 |
 |---|---|
-| S01 | 无需操作：`capture-live.mjs` 自动 `fetch /voice-mode/config` 校验 4 字段，并对「插件」页截屏 |
+| S01 | 无需操作：`capture-live.mjs` 自动 `fetch /hotline/config` 校验 4 字段，并对「插件」页截屏 |
 | S02 | 打开 dsh Web → 「设置」→「插件」→ 展开「语音模式」分组（`capture-live.mjs` 已自动完成） |
 | S05 | 设置 →「字幕字号」选「特大（3）」→ 进入语音模式让浮层/字幕可见 |
 | S09 | 设置 →「朗读引擎」选「本地 Kokoro / VITS」→ 触发下载，**下载进行中**截屏 |
@@ -95,6 +95,6 @@ node screenshots/scripts/capture.mjs --all      # 全部 10 张（待真机的�
 ## 5. 常见问题
 
 - **页面是白底 + `authentication required`**：token 不对或过期。dsh Web 每次启动会打印新的带 token URL（`journalctl -u <your-dsh-service> | grep -o 'token=[^ ]*' | tail -1`）。旧 `capture.mjs` 截到的就是这一页——务必确认用 `capture-live.mjs` + 有效 `DSH_TOKEN`。
-- **报 `未找到 playwright npm 包`**（仅 `capture.mjs`）：按第 1 节安装。`capture-live.mjs` 不需要，它复用 `plugin/dsh-voice-mode/node_modules` 里的 `playwright-core`。
+- **报 `未找到 playwright npm 包`**（仅 `capture.mjs`）：按第 1 节安装。`capture-live.mjs` 不需要，它复用 `plugin/dsh-hotline/node_modules` 里的 `playwright-core`。
 - **浏览器内核缺失**：`pnpm exec playwright install chromium`，或给 `capture-live.mjs` 设 `CHROME_PATH` 指向已有 Chromium。
 - **截图 2x 尺寸偏大**：脚本默认 `deviceScaleFactor: 2`，需要 1x 时自行把该值改为 1。

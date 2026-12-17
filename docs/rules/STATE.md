@@ -6,12 +6,12 @@
 
 - 最新正式版为 `v0.7.55`（2026-12-15；发布主提交 `5a3dbdf`，tag `v0.7.55` 指向 lib 提交 `705d5f7`；npm `latest=0.7.55`（gitHead `705d5f7`）、GitHub Release 已生成）。该版为**修复 + 治理**：设置生效时机与待生效提示对齐（`mode`/`autoSend`/快捷键即时生效、镜像订阅刷新）、缺 Key 提示生命周期与配置层密钥来源文案、发布门补到 tag 发布路径（双产物标签 + `check:lib-drift`）、`host-fixes` 加速；无兼容矩阵/依赖/engines 变更。上一正式版为 `v0.7.54`（Issue #83 修复 + 0.3.0-rc.2 兼容，矩阵 11/33/30）。
 - 兼容上界推进到 dsh **`0.3.0-rc.3`**：现行矩阵 11/34/31（默认 11 版、历史全集 34 版、核心冒烟 31）；四层实证见[兼容契约 §39](../compat-contract.md)（§38 为 0.3.0-rc.2）。
-- 构建使用 [vendor](../../plugin/dsh-voice-mode/vendor) 内锁定的 `@voice-mode/core@0.1.0` 压缩包，`lib/` 产物与源码分提交。
+- 构建使用 [vendor](../../plugin/dsh-hotline/vendor) 内锁定的 `@voice-mode/core@0.1.0` 压缩包，`lib/` 产物与源码分提交。
 - 依赖维护（2026-12-16，Dependabot 合并，无版本发布）：`sherpa-onnx` / `sherpa-onnx-node` 2.0.4（真实模型离线闸 10/10）、`@deepseek-ai/cordis` 4.2.0、`@deepseek-ai/schemastery` 3.20.0、`playwright-core` 1.66.0、`@types/node` 26.6.12；`lib/` 随内联依赖重建（main `b10c0e0`）。
 
 ## 本机运行态与部署边界
 
-- **安装与构建**：正式包用 `dsh plugin --profile web add dsh-voice-mode` 安装，`web` 按实际 profile 替换。源码安装、重建与提交产物见[贡献指南](../../CONTRIBUTING.md#本地开发)。
+- **安装与构建**：正式包发布后用 `dsh plugin --profile web add dsh-hotline` 安装，`web` 按实际 profile 替换；npm 发布尚未处理，当前按源码安装。源码安装、重建与提交产物见[贡献指南](../../CONTRIBUTING.md#本地开发)。
 - **生效方式与升级**：浏览器侧 bundle 按请求读盘（刷新页面即生效）；宿主入口产物在进程启动时加载（**需重启宿主**）。只刷新不重启会形成「界面新、宿主旧」的混合版本，宿主侧修复静默不生效；插件自 0.7.49 起会在版本不一致时提示刷新/重启。
 - **回滚锚点**：上一正式版本 `v0.7.54`，当前正式版本 `v0.7.55`。
 

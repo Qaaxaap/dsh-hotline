@@ -9,7 +9,7 @@
     python3 screenshots/scripts/make-demo-gif.py
 
 输入：/tmp/demo-frames/fNN.png（由 capture-demo.mjs 产出）
-输出：plugin/dsh-voice-mode/assets/demo-voice-flow.gif
+输出：plugin/dsh-hotline/assets/demo-voice-flow.gif
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SRC = "/tmp/demo-frames"
-OUT = os.path.join(ROOT, "plugin/dsh-voice-mode/assets/demo-voice-flow.gif")
+OUT = os.path.join(ROOT, "plugin/dsh-hotline/assets/demo-voice-flow.gif")
 
 # 去掉左侧会话列表；保留会话正文 + 状态条 + 字幕浮层 + 输入区
 CROP = (272, 240, 1440, 900)

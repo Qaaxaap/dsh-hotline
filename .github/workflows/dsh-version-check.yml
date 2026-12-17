@@ -4,7 +4,7 @@ name: dsh upstream version check
 # 兼容声明会随上游发版**悄悄过期**。本 workflow 定期比对上游 dist-tags 与「已覆盖版本矩阵」，
 # 出现未覆盖版本时**开 issue 并让 job 失败**，把漂移变成可见信号。
 #
-# 已覆盖版本的真源是 `plugin/dsh-voice-mode/scripts/verify-dual.sh`（--list 为现行集，--list --full 为历史全集），
+# 已覆盖版本的真源是 `plugin/dsh-hotline/scripts/verify-dual.sh`（--list 为现行集，--list --full 为历史全集），
 # 本 workflow 不复制该列表，避免第二处真源。
 #
 # 注：2026-09-16 美化计划的 I10 曾声明「不创建 workflow」；该约束针对那一批次，
@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          WF=plugin/dsh-voice-mode/scripts/verify-dual.sh
+          WF=plugin/dsh-hotline/scripts/verify-dual.sh
           if [ ! -f "$WF" ]; then
             echo "::error::找不到 $WF —— 已覆盖版本的真源移动了？请同步本 workflow。"
             exit 1
@@ -86,7 +86,7 @@ jobs:
               echo "| 上游 dist-tags | \`$TAGS\` |"
               echo "| **未覆盖** | **$UNCOVERED** |"
               echo
-              echo "覆盖矩阵真源：\`plugin/dsh-voice-mode/scripts/verify-dual.sh\`（--list / --list --full）。"
+              echo "覆盖矩阵真源：\`plugin/dsh-hotline/scripts/verify-dual.sh\`（--list / --list --full）。"
               echo
               echo "### 兼容四步流程"
               echo

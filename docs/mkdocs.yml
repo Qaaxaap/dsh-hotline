@@ -1,16 +1,16 @@
-# mkdocs.yml —— dsh-voice-mode 文档站配置（本地按需构建，未接入自动部署）
+# mkdocs.yml —— dsh-hotline 文档站配置（本地按需构建，未接入自动部署）
 # 用法：在仓库根目录或 docs/ 下运行 `mkdocs build -f docs/mkdocs.yml`，产物输出到 site/
 docs_dir: .
 site_dir: ../site
-site_name: dsh-voice-mode
+site_name: dsh-hotline
 site_description: DeepSeek Harness 全双工语音插件文档 —— 边说边出字 · 按句朗读 · 发声打断
-site_author: qishuilalala
-site_url: https://qishuilalala.github.io/dsh-voice-mode/
-repo_url: https://github.com/qishuilalala/dsh-voice-mode
-repo_name: qishuilalala/dsh-voice-mode
+site_author: Qaaxaap
+site_url: https://Qaaxaap.github.io/dsh-hotline/
+repo_url: https://github.com/Qaaxaap/dsh-hotline
+repo_name: Qaaxaap/dsh-hotline
 edit_uri: edit/main/docs/
 
-copyright: Copyright &copy; 2026 dsh-voice-mode contributors · MIT License
+copyright: Copyright &copy; 2026 dsh-hotline contributors · MIT License
 
 theme:
   name: material

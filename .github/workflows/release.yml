@@ -25,7 +25,7 @@ jobs:
       TAG: ${{ inputs.tag || github.ref_name }}
     defaults:
       run:
-        working-directory: plugin/dsh-voice-mode
+        working-directory: plugin/dsh-hotline
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,6 +36,12 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
       - run: npm install -g pnpm@11
+
+      - name: Verify repository and package identity
+        run: |
+          [ "$GITHUB_REPOSITORY" = "Qaaxaap/dsh-hotline" ] || { echo "::error::unexpected repository: $GITHUB_REPOSITORY"; exit 1; }
+          NAME=$(node -p "require('./package.json').name")
+          [ "$NAME" = "dsh-hotline" ] || { echo "::error::unexpected package name: $NAME"; exit 1; }
 
       - name: Check tag matches package.json and CHANGELOG
         run: |
@@ -77,8 +83,8 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          if npm view "dsh-voice-mode@$VER" version >/dev/null 2>&1; then
-            echo "dsh-voice-mode@$VER 已在 npm，跳过"
+          if npm view "dsh-hotline@$VER" version >/dev/null 2>&1; then
+            echo "dsh-hotline@$VER 已在 npm，跳过"
           else
             npm publish --provenance --access public
           fi
@@ -92,4 +98,4 @@ jobs:
             exit 0
           fi
           awk -v v="$VER" '$0 ~ "^## " { if (f) exit; if (index($0, "## [" v "]") == 1) f = 1; next } f' ../../CHANGELOG.md > "$RUNNER_TEMP/notes.md"
-          gh release create "$TAG" --title "dsh-voice-mode $TAG" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
+          gh release create "$TAG" --title "dsh-hotline $TAG" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag

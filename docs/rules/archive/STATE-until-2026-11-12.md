@@ -383,7 +383,7 @@
 ### 发现与修复（证据见 ADR-0011、`docs/compat-contract.md` §14.5/§16）
 
 - **v0.7.18**：`msedge-tts` 的 `preinstall: npx only-allow pnpm` 致 pnpm 11/npm 全新安装失败；其 `require("buffer/index")` 经 dsh ≥0.1.7 ResolutionRouter 抛 TypeError 致已安装形态 `failed to import`（issue #12 即此）。修法：连同全部依赖内联为 `lib/msedge-tts.cjs`；`test/package-install.test.mjs`、`scripts/verify-install.sh`、CI `install` job（Node 18/22）防回归；<0.7.18 已 npm deprecate。
-- **v0.7.19**：Electron（官方桌面端宿主）下 Kokoro 原生 addon 报 `External buffers are not allowed`；修法 `src/tts-runtime.ts`（真 Node ≥18：`DSHVM_NODE` → PATH）。
+- **v0.7.19**：Electron（官方桌面端宿主）下 Kokoro 原生 addon 报 `External buffers are not allowed`；修法 `src/tts-runtime.ts`（真 Node ≥18：`HOTLINE_NODE` → PATH）。
 - **v0.7.20/21**：README 横幅、移除失效 npm 入口；新增「权限与数据流声明」「兼容声明」与 `SECURITY.md`（已启用私密漏洞报告）。
 - **v0.7.22**：Kokoro 无真 Node 的失败提示本地化（稳定错误码 `kokoro_needs_node`）、预览归类修正。
 - 兼容：已覆盖 dsh 0.1.1-rc.2 → 0.2.1-alpha.1（`verify-dual.sh` 字面量矩阵；compat-contract §16）；`ensure-core.sh` 容忍 pnpm 11 的 `ERR_PNPM_IGNORED_BUILDS`；`typecheck-dual.sh` 退出时还原 `pnpm-workspace.yaml`。
@@ -413,7 +413,7 @@
 - **朗读失败可见性**：`tts-queue` 记连续失败计数 → host `tts-skip` 带 `streak` → 客户端连续 ≥2 句失败给出「云端朗读暂不可用，可切本地引擎」（toast + 状态条）；此前只有「网络抖动，可重发」且常被遮蔽。反向验证（旧 lib）两条断言变红。
 - **host 加固**：`/models/retry` 仅同源 POST；模型树条目路径校验（`isSafeModelRel`）；`asr-error` 下行不带原始错误串；设置面板不直出 host 原文；预览 `WebSocket error` 归网络类。新增 `test/host-hardening.test.mjs`（单测 440 项 / 34 套件）。
 - **兼容**：15 版锚点 + 15 版 typecheck + 12 核心冒烟全绿；真 LLM 语音闭环在 0.2.1-alpha.3 / 线上 0.2.0-rc.2 / 0.1.7-rc.2 通过；Electron 44 桌面端外壳冒烟（含 Edge 音频解码）通过。alpha.3 起设置入口在侧栏 More 菜单，冒烟脚本已适配。详见 compat-contract §17–§18。
-- **测试装置**：`smoke-runtime.sh`/`full-e2e.sh` 修就绪等待（`curl -w … || echo 000` 失败时输出 `000000` 的老缺陷）；ensure-core.sh 自动打 0.1.x HMR 夹具；新增 `DSHVM_TTS_DOWN` 负面路径、`scripts/fixtures/block-edge-tts.cjs`、定时 CI `edge-tts-probe`（每日真实合成预警）。
+- **测试装置**：`smoke-runtime.sh`/`full-e2e.sh` 修就绪等待（`curl -w … || echo 000` 失败时输出 `000000` 的老缺陷）；ensure-core.sh 自动打 0.1.x HMR 夹具；新增 `HOTLINE_TTS_DOWN` 负面路径、`scripts/fixtures/block-edge-tts.cjs`、定时 CI `edge-tts-probe`（每日真实合成预警）。
 - **文档/配图**：中英 README 对齐（设置表 23 项、去批次术语、依赖/结构/已知限制重写）、架构图 SVG 重绘；`CHANGELOG` 0.7.24。
 
 ### 剩余（均不阻塞发版）
@@ -489,7 +489,7 @@
 
 ### 结果（全部当日实测）
 
-- **四层验证双版本全过**：L1 锚点 9/9 ×2；L2 双 typecheck ×2（cordis 映射补表 alpha.4/5→4.0.5-alpha.2、rc.2→4.0.5，npm view peer 实证）；L3 runtime 冒烟 16/16 ×2；L4 真 LLM + 真实语音闭环 4 帧 / 0 tts-error ×2（DSHVM_VOICE_LOOP=1，识别命中、朗读帧到达）。实证段：`docs/compat-contract.md §19`。
+- **四层验证双版本全过**：L1 锚点 9/9 ×2；L2 双 typecheck ×2（cordis 映射补表 alpha.4/5→4.0.5-alpha.2、rc.2→4.0.5，npm view peer 实证）；L3 runtime 冒烟 16/16 ×2；L4 真 LLM + 真实语音闭环 4 帧 / 0 tts-error ×2（HOTLINE_VOICE_LOOP=1，识别命中、朗读帧到达）。实证段：`docs/compat-contract.md §19`。
 - **抓到两处宿主行为变化（静态 diff 未覆盖、只有真跑才发现）**：① 0.2.1-alpha.4 起 next/alpha 通道 `engines.dsh` 单独硬校验（官方 upgrade-guide + plugin-compatibility.ts 实证）；② 0.2.1-alpha.4/5 起 Settings 入口从「More」菜单移入侧栏底部「Account menu」弹出层，且未认证 profile 引导后弹可关登录门。插件两处设置入口均仍有效（卡片入口完全不受影响）。
 - **冒烟脚本适配（测试装置，src/lib 零改动）**：`smoke-settings.mjs` openSettings 增第三条路径（Account menu → Settings）+ dismissSignInGate（× 关登录门，幂等）+ openVoiceSection 内联循环后补门关闭。适配后两版 16/16；对照组线上 0.2.0-rc.2 同脚本 16/16（无旧宿主回归）。
 - **D1 落地**：`engines.dsh` `">=0.1.1-rc.2"` → `">=0.1.1-rc.2 <0.3.0"`（package.json + 根/插件中英 README + CONTEXT 同步；理由见 compat-contract §19）。

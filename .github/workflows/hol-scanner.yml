@@ -28,6 +28,6 @@ jobs:
           persist-credentials: false
       - uses: hashgraph-online/ai-plugin-scanner-action@66a786b6ae4d10838e8e019102e2313e59909e28 # v1.2.824
         with:
-          plugin_dir: "plugin/dsh-voice-mode"
+          plugin_dir: "plugin/dsh-hotline"
           min_score: 75
           fail_on_severity: none

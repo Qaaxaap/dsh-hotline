@@ -1,4 +1,4 @@
-// 调试：点击语音按钮，监控 /voice-mode/toggle 请求与组件的实际行为
+// 调试：点击语音按钮，监控 /hotline/toggle 请求与组件的实际行为
 const { chromium } = require('./_playwright')
 const BASE = 'http://127.0.0.1:3018'
 
@@ -11,10 +11,10 @@ async function main() {
   page.on('console', (m) => events.push(`[console:${m.type()}] ${m.text().slice(0, 300)}`))
   page.on('pageerror', (e) => events.push(`[pageerror] ${e.message.slice(0, 300)}`))
   page.on('request', (r) => {
-    if (r.url().includes('/voice-mode/')) events.push(`[req] ${r.method()} ${r.url().slice(0, 120)}`)
+    if (r.url().includes('/hotline/')) events.push(`[req] ${r.method()} ${r.url().slice(0, 120)}`)
   })
   page.on('response', (r) => {
-    if (r.url().includes('/voice-mode/')) events.push(`[resp] ${r.status()} ${r.url().slice(0, 120)}`)
+    if (r.url().includes('/hotline/')) events.push(`[resp] ${r.status()} ${r.url().slice(0, 120)}`)
   })
   await page.goto(BASE, { waitUntil: 'domcontentloaded' })
   await page.waitForTimeout(4000)
@@ -35,7 +35,7 @@ async function main() {
   }
   // 检查 host 状态
   const st = await page.evaluate(async () => {
-    const r = await fetch('/voice-mode')
+    const r = await fetch('/hotline')
     return r.json()
   })
   console.log('host active after click =', st.active)
@@ -43,7 +43,7 @@ async function main() {
   await page.keyboard.press('Control+Shift+V')
   await page.waitForTimeout(1000)
   const st2 = await page.evaluate(async () => {
-    const r = await fetch('/voice-mode')
+    const r = await fetch('/hotline')
     return r.json()
   })
   console.log('host active after hotkey =', st2.active)

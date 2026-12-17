@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### 变更
+
+- **项目身份与路径改名为 `dsh-hotline`**：根包与插件包名为 `dsh-hotline`，插件目录为 `plugin/dsh-hotline`，Cordis row id 与 host 导出 `name` 为 `hotline`，客户端构建 id 为 `dsh-hotline`，HTTP 前缀为 `/hotline`，设置命名空间与文件为 `hotline` / `hotline.settings.json`，模型缓存为 `~/.cache/dsh-hotline/models`；localStorage、fixture schema、脚本、测试、CI 与文档同步更新。旧 `dsh-voice-mode` 设置不迁移（旧设置文件不读取、不删除），按全新插件处理。`@voice-mode/core` 作为上游随包共享核心保留原名；新增身份一致性守卫 `test/identity-hotline.test.mjs`。
+
 ### 兼容
 
 - **覆盖 dsh `0.3.0-rc.3`**（2026-12-16 上游 latest/next 通道）：Node 要求不变（`^24.22.3 || >=26.13.1`），cordis peer 由 `~4.2.0` 上调为 **`~4.2.1`** → 类型映射新增 `0.3.0-rc.3 → 4.2.1`（保留旧映射）；锚点 8 项存在 + 1 项已登记例外、双 typecheck（cordis 4.2.1）、隔离核心 runtime 冒烟（Node 24.24.0，端口 3186）全绿。现行集保持 11 版（0.3 线 `rc.2` → `rc.3` 轮换）、历史全集 33→**34 版**、核心冒烟 30→**31**；CI typecheck 矩阵与 `check-anchors` 默认集同步。实证见 `docs/compat-contract.md` §39。
@@ -371,7 +375,7 @@
 
 ### 工程
 
-- 语音全链路冒烟（`DSHVM_VOICE_CHAIN=1`）新增读屏播报口径断言：识别全程统计所有 aria-live 区的变化次数，实时转写不得进入播报区；并能自动关掉 0.2.x 宿主的预览公告 / 登录门遮罩。对 v0.7.28 判红（5 秒 15 次播报），v0.7.29 绿（1 次）。
+- 语音全链路冒烟（`HOTLINE_VOICE_CHAIN=1`）新增读屏播报口径断言：识别全程统计所有 aria-live 区的变化次数，实时转写不得进入播报区；并能自动关掉 0.2.x 宿主的预览公告 / 登录门遮罩。对 v0.7.28 判红（5 秒 15 次播报），v0.7.29 绿（1 次）。
 - CI 的类型检查扩成四条宿主类型线（0.1.1-rc.2 / 0.1.5-rc.1 / 0.2.0-rc.2 / 0.2.1-rc.2），依赖改为按锁文件安装（与发布流程同口径）。
 
 ## [0.7.29] - 2026-10-23
@@ -470,7 +474,7 @@ dyguests 在自己的分支上直接改运行产物（`lib/`）做出了整套�
 - **点击节流**：由「2 秒内只响应一次」改为与 host `/toggle` 限流同口径（2 次/2s）+ 250ms 去抖，「进了马上退」不再被吞。
 - **SSE 加固**：同一 tabId 只留最新连接，旧连接收到 `replaced` 后关闭；插件热更新的旧实例就此退场，「复制标签页」带走同一 tabId 的原标签页则换新 id 重连（不再互相顶替、朗读时断时续）；上限 4 → 8，去重先于上限判定；心跳写失败立即清理。
 - 未移植：TTS 预合成并发窗口（PR 最终把并发调回 1，与 host 关闭闸门的取消语义冲突且无收益）、`uiLayout` 设置项（布局由状态条/字幕两个开关表达）。
-- 测试：新增 `test/mic-gesture.test.mjs`；`host-security-behavior` 增 `/focus` 与 SSE 去重/上限行为测试，`echo-tail` 增「总是朗读只在焦点标签页播放 / 停止朗读」行为测试，`tts-queue-engine` 增 `onIdle`/`isIdle`；`smoke-client` 断言「恰好一个 mic 按钮」与右键菜单；`smoke-voice-chain --once`（`full-e2e.sh` 设 `DSHVM_VC_ONCE=1`）验证真实闭环里回复读完自动退出。见下方「发版前对抗审查」。
+- 测试：新增 `test/mic-gesture.test.mjs`；`host-security-behavior` 增 `/focus` 与 SSE 去重/上限行为测试，`echo-tail` 增「总是朗读只在焦点标签页播放 / 停止朗读」行为测试，`tts-queue-engine` 增 `onIdle`/`isIdle`；`smoke-client` 断言「恰好一个 mic 按钮」与右键菜单；`smoke-voice-chain --once`（`full-e2e.sh` 设 `HOTLINE_VC_ONCE=1`）验证真实闭环里回复读完自动退出。见下方「发版前对抗审查」。
 
 ### 发版前对抗审查（8 处修正）
 
@@ -701,9 +705,9 @@ R2 验真轮发现 6 个新 Important（其中 2 个是 R2 修复自身引入的
 
 ### 测试装置
 
-- **语音全链路冒烟** `scripts/smoke-voice-chain.mjs`：本地 VITS 合成的真实语音作假麦克风 → 采集 → worklet → `/asr` → host 流式识别；`--loop`（`DSHVM_VOICE_LOOP=1 full-e2e.sh`）扩展为完整闭环：自动发送 → 真 LLM 回复 → 朗读音频帧到达客户端、tts-error 0。已在 dsh 0.1.5-rc.3 / 0.1.6-alpha.2 / 0.1.7-rc.2 / 0.2.0-rc.2 / 0.2.1-alpha.1 通过；`DSHVM_VOICE_CHAIN=1` 另可在桌面端外壳（Electron）内跑，通过。
+- **语音全链路冒烟** `scripts/smoke-voice-chain.mjs`：本地 VITS 合成的真实语音作假麦克风 → 采集 → worklet → `/asr` → host 流式识别；`--loop`（`HOTLINE_VOICE_LOOP=1 full-e2e.sh`）扩展为完整闭环：自动发送 → 真 LLM 回复 → 朗读音频帧到达客户端、tts-error 0。已在 dsh 0.1.5-rc.3 / 0.1.6-alpha.2 / 0.1.7-rc.2 / 0.2.0-rc.2 / 0.2.1-alpha.1 通过；`HOTLINE_VOICE_CHAIN=1` 另可在桌面端外壳（Electron）内跑，通过。
 - 桌面端外壳冒烟补充播放半边：Edge 的 MP3 与本地 VITS 的 WAV 在 Electron Chromium 里解码并有声音。
-- 新增桌面端外壳冒烟：`scripts/desktop-shell/`（官方 `apps/desktop` 关键机制的最小复刻）+ `scripts/smoke-desktop-shell.mjs`，真 Electron + Xvfb 下验证 `dsh-app://` 安全上下文、请求转发（Origin 被剥离）、SSE 流式、麦克风放行/拒绝策略、插件真实 AudioWorklet 收帧、mic 按钮渲染；`smoke-runtime.sh` 以 `DSHVM_ELECTRON=<electron>` 启用，<0.1.7 自动跳过。已在 dsh 0.1.6-alpha.2 / 0.1.7-rc.2 / 0.2.0-rc.2 / 0.2.1-alpha.1 通过。运行行为零改动。
+- 新增桌面端外壳冒烟：`scripts/desktop-shell/`（官方 `apps/desktop` 关键机制的最小复刻）+ `scripts/smoke-desktop-shell.mjs`，真 Electron + Xvfb 下验证 `dsh-app://` 安全上下文、请求转发（Origin 被剥离）、SSE 流式、麦克风放行/拒绝策略、插件真实 AudioWorklet 收帧、mic 按钮渲染；`smoke-runtime.sh` 以 `HOTLINE_ELECTRON=<electron>` 启用，<0.1.7 自动跳过。已在 dsh 0.1.6-alpha.2 / 0.1.7-rc.2 / 0.2.0-rc.2 / 0.2.1-alpha.1 通过。运行行为零改动。
 
 
 ## [0.7.22] - 2026-10-07
@@ -716,7 +720,7 @@ R2 验真轮发现 6 个新 Important（其中 2 个是 R2 修复自身引入的
 
 ### Changed
 
-- README（中/英）故障排查补充桌面端 Kokoro 条目；`smoke-tts-engines.mjs` 断言无真 Node 时状态带该错误码；`smoke-settings.mjs` 支持 `DSHVM_SHOT_DIR` 截图供体验审查。
+- README（中/英）故障排查补充桌面端 Kokoro 条目；`smoke-tts-engines.mjs` 断言无真 Node 时状态带该错误码；`smoke-settings.mjs` 支持 `HOTLINE_SHOT_DIR` 截图供体验审查。
 
 ## [0.7.21] - 2026-10-03
 
@@ -746,11 +750,11 @@ R2 验真轮发现 6 个新 Important（其中 2 个是 R2 修复自身引入的
 
 ### Fixed
 
-- **官方桌面端（Electron 宿主）下本地 Kokoro 无法合成**：`sherpa-onnx-node` 的 `generate()` 在 Electron 中抛 `External buffers are not allowed`（V8 内存笼拒绝 N-API 外部缓冲区；Electron 44.0.0 / Node 24.18.1 实测复现，普通 Node 正常）。现宿主为 Electron 时，Kokoro 子进程改用真正的 Node.js ≥18（env `DSHVM_NODE` 优先，其次 PATH 上的 `node`）；找不到时给出可操作的提示（安装 Node 或改用 Edge/VITS），而不是原生异常。vits / Edge / ASR 在 Electron 下均实测正常，不受影响。
+- **官方桌面端（Electron 宿主）下本地 Kokoro 无法合成**：`sherpa-onnx-node` 的 `generate()` 在 Electron 中抛 `External buffers are not allowed`（V8 内存笼拒绝 N-API 外部缓冲区；Electron 44.0.0 / Node 24.18.1 实测复现，普通 Node 正常）。现宿主为 Electron 时，Kokoro 子进程改用真正的 Node.js ≥18（env `HOTLINE_NODE` 优先，其次 PATH 上的 `node`）；找不到时给出可操作的提示（安装 Node 或改用 Edge/VITS），而不是原生异常。vits / Edge / ASR 在 Electron 下均实测正常，不受影响。
 
 ### Added
 
-- `src/tts-runtime.ts` + `test/tts-runtime.test.mjs`（7 项）；scripts/smoke-tts-engines.mjs（vits/kokoro 真实合成冒烟）；`smoke-runtime.sh` 支持 `DSHVM_HOST_CMD`（以 Electron RunAsNode 作宿主）、`DSHVM_TTS_SMOKE=1`、`DSHVM_ALLOW_BUILDS=1`（复现旧版缺陷）。
+- `src/tts-runtime.ts` + `test/tts-runtime.test.mjs`（7 项）；scripts/smoke-tts-engines.mjs（vits/kokoro 真实合成冒烟）；`smoke-runtime.sh` 支持 `HOTLINE_HOST_CMD`（以 Electron RunAsNode 作宿主）、`HOTLINE_TTS_SMOKE=1`、`HOTLINE_ALLOW_BUILDS=1`（复现旧版缺陷）。
 - 验证：以 Electron 44.0.0 RunAsNode 作宿主，已安装形态完整冒烟在 dsh 0.1.7-rc.2 / 0.2.0-rc.2 通过；同环境下 0.7.15 复现 issue #12；全部 33 个单测套件在 Electron 运行时下通过。
 
 ### 工程质量（未改变运行行为）
@@ -772,7 +776,7 @@ R2 验真轮发现 6 个新 Important（其中 2 个是 R2 修复自身引入的
 
 - `THIRD_PARTY_NOTICES.md`（随包发布被内联的 32 个第三方包许可）与 `scripts/gen-third-party-notices.mjs`（`--check` 校验覆盖）。
 - 防回归 `test/package-install.test.mjs`（11 项）：运行时依赖无安装脚本、产物只含核心模块/相对/已声明依赖、files 覆盖、许可覆盖。
-- 发版前门禁：`scripts/verify-install.sh`（pnpm + npm 全新安装打包产物并 import）、`DSHVM_SPEC=file:<tgz>` 已安装形态冒烟（`docs/qa/TEST-SYSTEM.md` L5）。
+- 发版前门禁：`scripts/verify-install.sh`（pnpm + npm 全新安装打包产物并 import）、`HOTLINE_SPEC=file:<tgz>` 已安装形态冒烟（`docs/qa/TEST-SYSTEM.md` L5）。
 - ADR-0009（设置自持久化）、ADR-0010（国际化绑定官方 locale）、ADR-0011（msedge-tts 内联）。
 
 ## [0.7.17] - 2026-10-02

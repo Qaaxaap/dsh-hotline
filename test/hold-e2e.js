@@ -1,4 +1,4 @@
-// hold 模式验收（独立浏览器，/asr 拦截返回假文本）；稳定选择器 [data-dshvm="mic"]
+// hold 模式验收（独立浏览器，/asr 拦截返回假文本）；稳定选择器 [data-hotline="mic"]
 // 注意：定稿文本写入 composer 需真实 dsh GUI 会话上下文——headless 空白页无 composer
 // 管理（setDraft 不可用），UI 文本断言请在真机 GUI 会话中运行本探针验证。
 const { chromium } = require('./_playwright')
@@ -26,7 +26,7 @@ async function main() {
   const errs = []
   page.on('pageerror', (e) => errs.push(String(e).slice(0, 200)))
   await page.goto(BASE, { waitUntil: 'domcontentloaded' })
-  const mic = page.locator('[data-dshvm="mic"]').first()
+  const mic = page.locator('[data-hotline="mic"]').first()
   await mic.waitFor({ timeout: 20000 })
   console.log('mic found')
 
@@ -35,14 +35,14 @@ async function main() {
       const res = await fetch('/api/settings.update', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ type: 'client-request', rpcId: 'hold-e2e', method: 'settings.update', payload: { ns: 'voice-mode', patch: p } }),
+        body: JSON.stringify({ type: 'client-request', rpcId: 'hold-e2e', method: 'settings.update', payload: { ns: 'hotline', patch: p } }),
       })
       return res.json()
     }, patch)
     console.log('  settings', JSON.stringify(patch), '-> ok =', r.result?.ok)
     await page.waitForTimeout(300)
   }
-  const hostActive = () => page.evaluate(async () => (await fetch('/voice-mode')).json().then((d) => d.active))
+  const hostActive = () => page.evaluate(async () => (await fetch('/hotline')).json().then((d) => d.active))
   const draft = () => page.evaluate(() => { const t = document.querySelector('textarea'); return t ? t.value : '' })
 
   const fail = (msg) => { throw new Error(msg) }
@@ -55,7 +55,7 @@ async function main() {
 
   // ---- 1. hold 模式进入 ----
   await setSettings({ mode: 'hold' })
-  await page.route('**/voice-mode/asr*', (route) => {
+  await page.route('**/hotline/asr*', (route) => {
     const u = new URL(route.request().url())
     const final = u.searchParams.get('final') === '1'
     console.log('  [route] asr', final ? 'final' : 'partial', 'offset=' + u.searchParams.get('offset'))
@@ -133,7 +133,7 @@ main()
       await fetch('http://127.0.0.1:3018/api/settings.update', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ type: 'client-request', rpcId: 'holdx', method: 'settings.update', payload: { ns: 'voice-mode', patch: { mode: 'toggle' } } }),
+        body: JSON.stringify({ type: 'client-request', rpcId: 'holdx', method: 'settings.update', payload: { ns: 'hotline', patch: { mode: 'toggle' } } }),
       })
     } catch { /* ignore */ }
   })

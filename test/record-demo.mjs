@@ -3,11 +3,11 @@
  *
  * ⚠️ **已被取代（2026-09-19）**：本脚本产出**可确定性渲染的 UI 故事板**（无需真实语音），
  * 曾用作 README 顶部插图；README 现已改用 `screenshots/scripts/capture-demo.mjs`
- * 注入真实语音驱动完整真实链路录制的 `plugin/dsh-voice-mode/assets/demo-voice-flow.gif`。
+ * 注入真实语音驱动完整真实链路录制的 `plugin/dsh-hotline/assets/demo-voice-flow.gif`。
  * 因此本脚本的产物**不再被 README 引用**，`assets/demo.gif` 亦已从仓库与 npm 包体中移除。
  * 保留它仅作为「离线生成故事板」的备用工具；若无需此用途可直接删除。
  *
- * 产出 ../plugin/dsh-voice-mode/assets/demo.gif（**当前无引用**）。
+ * 产出 ../plugin/dsh-hotline/assets/demo.gif（**当前无引用**）。
  * 帧内容为可确定性渲染的 UI 故事板（无需真实语音/音频）：
  *   1) 输入框麦克风按钮  2) toggle 语音模式状态条  3) 识别 partial 字幕
  *   4) 定稿并发送  5) toggle 继续聆听  6) hold 模式「按住说话」
@@ -22,7 +22,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const pluginDir = join(here, '..', 'plugin', 'dsh-voice-mode')
+const pluginDir = join(here, '..', 'plugin', 'dsh-hotline')
 const req = createRequire(join(pluginDir, 'package.json'))
 const { chromium } = req('playwright-core')
 const { GIFEncoder, quantize, applyPalette } = req('gifenc')
@@ -46,7 +46,7 @@ async function main() {
   const ctx = await browser.newContext({ permissions: ['microphone'], viewport: { width: W, height: H } })
   const page = await ctx.newPage()
   await page.goto(BASE, { waitUntil: 'domcontentloaded' })
-  const mic = page.locator('[data-dshvm="mic"]').first()
+  const mic = page.locator('[data-hotline="mic"]').first()
   await mic.waitFor({ timeout: 20000 })
 
   const setSettings = async (patch) =>
@@ -54,17 +54,17 @@ async function main() {
       fetch('/api/settings.update', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ type: 'client-request', rpcId: 'demo', method: 'settings.update', payload: { ns: 'voice-mode', patch: p } }),
+        body: JSON.stringify({ type: 'client-request', rpcId: 'demo', method: 'settings.update', payload: { ns: 'hotline', patch: p } }),
       }).then((r) => r.json()),
       patch,
     )
   const shot = async (name, caption) => {
     await page.waitForTimeout(500)
     await page.evaluate((text) => {
-      let bar = document.querySelector('[data-dshvm-demo-caption]')
+      let bar = document.querySelector('[data-hotline-demo-caption]')
       if (!bar) {
         bar = document.createElement('div')
-        bar.setAttribute('data-dshvm-demo-caption', '')
+        bar.setAttribute('data-hotline-demo-caption', '')
         Object.assign(bar.style, {
           position: 'fixed',
           inset: 'auto 0 0 0',
@@ -97,7 +97,7 @@ async function main() {
   frames.push(await shot('1-mic', '1 / 8 · 点击输入框旁的麦克风，开始语音输入'))
 
   // 帧2：进入语音模式 → 状态条「聆听中」
-  await page.route('**/voice-mode/asr*', (route) => {
+  await page.route('**/hotline/asr*', (route) => {
     const final = new URL(route.request().url()).searchParams.get('final') === '1'
     void route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ text: final ? '你好世界' : '你好' }) })
   })

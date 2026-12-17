@@ -1,6 +1,6 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-plugin := "plugin/dsh-voice-mode"
+plugin := "plugin/dsh-hotline"
 
 # 列出可用任务
 default:

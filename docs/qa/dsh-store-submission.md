@@ -4,7 +4,7 @@
 
 ## 商店侧机制（要点）
 
-- 读 `registry/catalog/details/dsh-voice-mode.json` 是**权威状态**；issue 只是**一次性通知**（同作者跨项目只联系一次，无需回复确认，也不建议关闭或评论）。
+- 读 `registry/catalog/details/dsh-hotline.json` 是**权威状态**；issue 只是**一次性通知**（同作者跨项目只联系一次，无需回复确认，也不建议关闭或评论）。
 - 每 **8 小时**自动复检默认分支 HEAD，把结果写回 catalog；作者无法触发复检。
 - 商店自动化**不执行**本仓库的 install/build/test/运行时代码，因此 `assurance.runtime` 永远是 unknown，**运行时验收必须由人工完成**，不能靠改代码拿到。
 - 收录策略 `external-only`：即使被 blocked，也不影响用户从 npm / GitHub 安装使用，只是商店不提供自动安装。
@@ -12,7 +12,7 @@
 ## 跟进方式（已机械化）
 
 ```sh
-cd plugin/dsh-voice-mode
+cd plugin/dsh-hotline
 node scripts/check-store-status.mjs            # 看当前状态 + 与基线相比原因的变化
 node scripts/check-store-status.mjs --json     # 机器可读
 node scripts/check-store-status.mjs --update   # 人工确认后刷新基线快照

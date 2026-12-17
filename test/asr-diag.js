@@ -5,7 +5,7 @@ const sid = 'sess-diag'
 
 async function post(samples, final) {
   const body = Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength)
-  const r = await fetch(`${BASE}/voice-mode/asr?sessionId=${sid}&final=${final ? 1 : 0}`, {
+  const r = await fetch(`${BASE}/hotline/asr?sessionId=${sid}&final=${final ? 1 : 0}`, {
     method: 'POST',
     headers: { 'content-type': 'application/octet-stream' },
     body,
@@ -15,7 +15,7 @@ async function post(samples, final) {
 }
 
 async function main() {
-  await fetch(`${BASE}/voice-mode/toggle`, {
+  await fetch(`${BASE}/hotline/toggle`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ sessionId: sid, on: true }),
@@ -44,7 +44,7 @@ async function main() {
   merged.set(pad, acc.length)
   const r = await post(merged, true)
   console.log('FINAL ->', r.status, r.body.slice(0, 300))
-  await fetch(`${BASE}/voice-mode/toggle`, {
+  await fetch(`${BASE}/hotline/toggle`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ sessionId: sid, on: false }),

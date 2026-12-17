@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 30
     defaults:
       run:
-        working-directory: plugin/dsh-voice-mode
+        working-directory: plugin/dsh-hotline
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Shellcheck
         run: |
           cd "$GITHUB_WORKSPACE"
-          shellcheck -S warning .githooks/run .githooks/pre-commit .githooks/pre-push plugin/dsh-voice-mode/scripts/*.sh test/run-isolated.sh test/spoken-prompt-rpc.sh
+          shellcheck -S warning .githooks/run .githooks/pre-commit .githooks/pre-push plugin/dsh-hotline/scripts/*.sh test/run-isolated.sh test/spoken-prompt-rpc.sh
       # E-1：PR 校验头提交（不用合并预览提交），push main 校验推送头；不遍历源码/产物之间的中间提交。
       # 临时重建并归一化 BUILD_TAG 后比对入库 lib，须在 Build 改写 lib 及类型矩阵切换依赖前执行。
       # release.yml 仍保留 build-tag 祖先关系门；这里只检查内容，允许源码与产物分两次提交。
@@ -81,7 +81,7 @@ jobs:
         node: [18, 22]
     defaults:
       run:
-        working-directory: plugin/dsh-voice-mode
+        working-directory: plugin/dsh-hotline
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # 构建器统一在 Node 22 下按锁文件运行，再切换到目标运行时验安装。
@@ -106,7 +106,7 @@ jobs:
     timeout-minutes: 30
     defaults:
       run:
-        working-directory: plugin/dsh-voice-mode
+        working-directory: plugin/dsh-hotline
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

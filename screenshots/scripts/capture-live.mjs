@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..', '..');
 const OUT_DIR = join(REPO, 'screenshots');
-const PLUGIN = join(REPO, 'plugin', 'dsh-voice-mode');
+const PLUGIN = join(REPO, 'plugin', 'dsh-hotline');
 
 const DSH_BASE = (process.env.DSH_BASE || 'http://127.0.0.1:3018').replace(/\/+$/, '');
 const DSH_TOKEN = process.env.DSH_TOKEN || '';
@@ -46,7 +46,7 @@ const SHOTS = [
   {
     id: 'S01',
     file: 'S01-install-config-4fields.png',
-    desc: '插件页含「语音模式」（安装成功）+ /voice-mode/config 4 字段校验',
+    desc: '插件页含「语音模式」（安装成功）+ /hotline/config 4 字段校验',
     // 只展开到「插件」列表，不展开语音模式
     expandVoice: false,
     anchor: null,
@@ -71,7 +71,7 @@ function loadChromium() {
   try {
     return createRequire(import.meta.url)('playwright-core').chromium;
   } catch {
-    console.error('错误：未找到 playwright-core。请先在 plugin/dsh-voice-mode 内安装（它是 devDependency）。');
+    console.error('错误：未找到 playwright-core。请先在 plugin/dsh-hotline 内安装（它是 devDependency）。');
     process.exit(1);
   }
 }
@@ -156,14 +156,14 @@ async function main() {
     // ① S01 的字段校验：不依赖 UI，先打接口
     if (targets.some((s) => s.id === 'S01')) {
       try {
-        const res = await fetch(`${DSH_BASE}/voice-mode/config`);
+        const res = await fetch(`${DSH_BASE}/hotline/config`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         const bad = CONFIG_FIELDS.filter(
           (f) => data[f.key] === null || data[f.key] === undefined || typeof data[f.key] !== f.type,
         );
-        if (bad.length) console.warn(`⚠️ /voice-mode/config 字段异常：${bad.map((b) => b.key).join('、')}`);
-        else console.log('✓ /voice-mode/config 4 字段全部非 null 且类型正确');
+        if (bad.length) console.warn(`⚠️ /hotline/config 字段异常：${bad.map((b) => b.key).join('、')}`);
+        else console.log('✓ /hotline/config 4 字段全部非 null 且类型正确');
       } catch (err) {
         console.warn(`⚠️ config 请求失败：${err.message}`);
       }

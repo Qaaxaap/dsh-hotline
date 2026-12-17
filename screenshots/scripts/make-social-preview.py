@@ -8,7 +8,7 @@
 用法：
     python3 screenshots/scripts/make-social-preview.py
 产物：
-    plugin/dsh-voice-mode/assets/social-preview-card-1280x640.png
+    plugin/dsh-hotline/assets/social-preview-card-1280x640.png
 
 依赖：Pillow（本机 12.2.0 已验证）
 字体：Lato（拉丁）+ 文泉驿正黑（中文），均为本机已有系统字体。
@@ -22,8 +22,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-BG = os.path.join(ROOT, "plugin/dsh-voice-mode/assets/social-preview.png")
-OUT = os.path.join(ROOT, "plugin/dsh-voice-mode/assets/social-preview-card-1280x640.png")
+BG = os.path.join(ROOT, "plugin/dsh-hotline/assets/social-preview.png")
+OUT = os.path.join(ROOT, "plugin/dsh-hotline/assets/social-preview-card-1280x640.png")
 
 FONT_LATIN_BLACK = "/usr/share/fonts/truetype/lato/Lato-Black.ttf"
 FONT_LATIN_REG = "/usr/share/fonts/truetype/lato/Lato-Regular.ttf"
@@ -68,12 +68,12 @@ def build() -> str:
     draw = ImageDraw.Draw(card)
     pad = 72
 
-    # 3) 标题（两色：dsh / -voice-mode）
+    # 3) 标题（两色：dsh / -hotline）
     f_title = font(FONT_LATIN_BLACK, 62)
     x, y = pad, 118
     draw.text((x, y), "dsh", font=f_title, fill=ACCENT_BLUE)
     w_dsh = draw.textlength("dsh", font=f_title)
-    draw.text((x + w_dsh, y), "-voice-mode", font=f_title, fill=FG)
+    draw.text((x + w_dsh, y), "-hotline", font=f_title, fill=FG)
 
     # 4) 副标 + 标语
     f_sub = font(FONT_CJK, 32)
@@ -98,9 +98,9 @@ def build() -> str:
     # 6) 底部：安装命令 + 仓库地址
     f_code = font(FONT_LATIN_REG, 21)
     draw.line((pad, H - 110, W - pad, H - 110), fill=(48, 54, 61), width=2)
-    draw.text((pad, H - 92), "$ dsh plugin --profile web add dsh-voice-mode",
+    draw.text((pad, H - 92), "$ dsh plugin --profile web add dsh-hotline",
               font=f_code, fill=FG)
-    draw.text((pad, H - 58), "github.com/qishuilalala/dsh-voice-mode",
+    draw.text((pad, H - 58), "github.com/Qaaxaap/dsh-hotline",
               font=f_code, fill=ACCENT_BLUE)
 
     # 7) 右上角胶囊徽章

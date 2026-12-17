@@ -1,4 +1,4 @@
-# 真机验收清单（dsh-voice-mode 批 2/3/5 + 批 7 周全修复（10 批次 A-J））
+# 真机验收清单（dsh-hotline 批 2/3/5 + 批 7 周全修复（10 批次 A-J））
 
 > **锚点口径（2026-11-19）**：清单内的 `file:line` 为当时快照（已标注历史时点），不回填；现行依据以符号锚为准。
 
@@ -29,8 +29,8 @@
 - **前置**：浏览器已开 dsh Web（http://127.0.0.1:3018）
 - **步骤**：
   1. 浏览器 F12 打开 Console
-  2. 输入 `localStorage.setItem('dsh-voice-mode.telemetry','1')` 并刷新页面
-  3. 看 Console 第一行 `[dsh-voice] build=<HEAD短哈希>`（批 7P P2 起 lib 随每批 rebuild 对齐；见 STATE TAG 口径）
+  2. 输入 `localStorage.setItem('dsh-hotline.telemetry','1')` 并刷新页面
+  3. 看 Console 第一行 `[hotline] build=<HEAD短哈希>`（批 7P P2 起 lib 随每批 rebuild 对齐；见 STATE TAG 口径）
 - **预期**：`build=` 给出构建来源，不要求等于每个后续文档提交的 HEAD。源码 checkout 的发布产物使用 `node scripts/check-build-tag.mjs <目标ref>` 验证来源及其后源码变化；npm 安装按插件版本与 Release 核对
 - **失败信号**：build= 缺失或 undefined、来源不可追溯，或目标发布产物未通过构建来源检查；不能仅凭哈希不同就判失败
 - **回退**：源码开发态可重建后按实际安装方式重载宿主；生产环境先确认版本、备份与回退办法，不直接套用本机服务命令
@@ -60,7 +60,7 @@
   5. 再按一次 `Ctrl+Shift+V` 退出（mode='toggle'）
 - **预期**：partial → final 流式显示中文文本；AI 用中文语音回复（Edge 默认 zh-CN-XiaoxiaoNeural）
 - **失败信号**：partial 显示空 / final 缺失 / AI 用英文朗读 / wake word 不触发
-- **回退**：检查 `/voice-mode/config` 返回 `ttsEngine: 'edge'`、`voice: 'zh-CN-XiaoxiaoNeural'`
+- **回退**：检查 `/hotline/config` 返回 `ttsEngine: 'edge'`、`voice: 'zh-CN-XiaoxiaoNeural'`
 - **时间**：1.5 分钟
 
 ---
@@ -120,7 +120,7 @@
 - **预期**：只播报状态文本变化（出错 / 同步断开 / 提示 / 空闲预警 / 识别中等当前状态）；波形、计时、实时转写、角标不被反复播报
 - **失败信号**：实时转写或每秒计时被持续朗读
 - **时间**：1 分钟
-- **自动化等价证据（2026-10-23）**：`DSHVM_VOICE_CHAIN=1 bash scripts/smoke-runtime.sh <dsh 0.2.1-rc.2 bin.js>` 在真实宿主 + 真实语音下统计所有 aria-live 区的文本变化（即读屏播报次数）。v0.7.29：识别 27 次更新期间播报 1 次（「聆听中…」），转写零泄漏；同脚本对 v0.7.28（`DSHVM_SPEC=0.7.28`）判红：5 秒 15 次、播报内容含实时转写与计时。本项只剩真人听感确认（播报语气、时机）。
+- **自动化等价证据（2026-10-23）**：`HOTLINE_VOICE_CHAIN=1 bash scripts/smoke-runtime.sh <dsh 0.2.1-rc.2 bin.js>` 在真实宿主 + 真实语音下统计所有 aria-live 区的文本变化（即读屏播报次数）。v0.7.29：识别 27 次更新期间播报 1 次（「聆听中…」），转写零泄漏；同脚本对 v0.7.28（`HOTLINE_SPEC=0.7.28`）判红：5 秒 15 次、播报内容含实时转写与计时。本项只剩真人听感确认（播报语气、时机）。
 
 ---
 
@@ -206,7 +206,7 @@
 - **前置**：1.3 通过 + 草稿区足够大（看屏幕可见 8+ 行 draft）
 - **步骤**：
   1. **cold start**（关闭语音模式后再开）→ 立刻开始说一段 60s 中文连续话
-  2. 内容示例：「今天我们来讨论 dsh-voice-mode 的实现细节……（含自然换气 5-6 次，如「今天 | 嗯 | 我们来讨论 | dsh-voice-mode | 这个项目的 | 实现细节」）……」
+  2. 内容示例：「今天我们来讨论 dsh-hotline 的实现细节……（含自然换气 5-6 次，如「今天 | 嗯 | 我们来讨论 | dsh-hotline | 这个项目的 | 实现细节」）……」
   3. 说完后停顿 2s，触发定稿
   4. 看 final 草稿
 - **预期**：
@@ -265,7 +265,7 @@
 ### [ ] 7.4 默认值合理（I10 不变量抽查）
 - **前置**：1.1 通过
 - **步骤**：
-  1. 执行：`curl -s http://127.0.0.1:3018/voice-mode/config | python3 -m json.tool`
+  1. 执行：`curl -s http://127.0.0.1:3018/hotline/config | python3 -m json.tool`
   2. 对照下表默认值
 - **预期**：
 
@@ -276,7 +276,7 @@
   | captionMaxWidth | `1`（70vw ≈ 现状 480px）| 批 3 |
   | backchannelYield | `true`（I10 豁免已声明）| 批 5 |
 
-> 注：上述为源码 schema 默认值；用户配置过的值以 `curl /voice-mode/config` 实际返回为准（实测典型：captionMaxWidth=2 即 90vw；详见下方「最近一次实测记录」段）。
+> 注：上述为源码 schema 默认值；用户配置过的值以 `curl /hotline/config` 实际返回为准（实测典型：captionMaxWidth=2 即 90vw；详见下方「最近一次实测记录」段）。
 
 - **失败信号**：任一字段默认值漂移（与上表不符）
 - **时间**：30 秒
@@ -326,7 +326,7 @@
   4. 关掉 A（焦点标签页）→ 在 B 再发一条消息
 - **预期**：同一会话多标签页**只有焦点标签页出声**，不叠播；关掉焦点标签页后焦点被清空（该页不再替它朗读）
 - **失败信号**：两个标签页同时出声 / 关掉焦点页后仍在朗读 / **切标签页后 `readAloud=always` 突然不再朗读**（= SSE 去重的焦点保持不变量被破坏，见 CHANGELOG `[Unreleased]` 复核新发现 ②）
-- **回退**：检查 `src/index.ts` 的 `POST /voice-mode/focus` 路由 + `src/index.ts` 的 `focusedSessionId` / `focusedTabId` 焦点归属
+- **回退**：检查 `src/index.ts` 的 `POST /hotline/focus` 路由 + `src/index.ts` 的 `focusedSessionId` / `focusedTabId` 焦点归属
 - **时间**：3 分钟
 
 ### [ ] 8.4 说完就关 `mode:once`（**L1 核心必过**，PR #16 主特性）
@@ -363,7 +363,7 @@
 
 | ID | 修复项 | 操作命令/UI 步骤 | 预期信号 | 失败反馈 | 时间 |
 |---|---|---|---|---|---|
-| 1.1 | 版本对齐 | `localStorage.setItem(...)` + 刷新 | `[dsh-voice] build=<HEAD短哈希>` | build= undefined | 30s |
+| 1.1 | 版本对齐 | `localStorage.setItem(...)` + 刷新 | `[hotline] build=<HEAD短哈希>` | build= undefined | 30s |
 | 1.2 | B1 Row 本地化 | 进设置面板 | 4 个 Row 标签中文 | 显示原始 key | 1m |
 | 1.3 | L1 中文识别+TTS | `Ctrl+Shift+V` + 说话 | partial/final 中文 + AI 中文朗读 | 英文 / 缺失 | 1.5m |
 | 2.1 | 批 2 ITN 关 | 设置 → senseITN=false | 「三个」不变成「3」 | 数字归一 | 1.5m |
@@ -396,9 +396,9 @@
 
 | 验收项 | 已存在自动测试 | 需新增 | 缺口 |
 |---|---|---|---|
-| 1.1 build 版本对齐 | 无（手动） | `test/build-tag.test.mjs`（curl /voice-mode 200 + grep build=） | **缺**：版本一致性测试 |
+| 1.1 build 版本对齐 | 无（手动） | `test/build-tag.test.mjs`（curl /hotline 200 + grep build=） | **缺**：版本一致性测试 |
 | 1.2 B1 Row 本地化 | `caption-a11y.test.mjs` 19 项（部分覆盖） | 扩 4 Row 全字段遍历 | **缺**：strings.ts 4 键 vs settings-form Row label 全覆盖断言 |
-| 1.3 L1 中文识别+TTS | `endpoint.test.mjs` 7 项 + `asr-e2e.js` 222 行 | 无 | **够用**：endpoint 覆盖 `/voice-mode` 200 + JSON schema |
+| 1.3 L1 中文识别+TTS | `endpoint.test.mjs` 7 项 + `asr-e2e.js` 222 行 | 无 | **够用**：endpoint 覆盖 `/hotline` 200 + JSON schema |
 | 2.1 ITN 开关 | `sense-worker.test.mjs` 8 项（部分覆盖） | 加 senseITN false 路径 | **够用**：worker level 已测 |
 | 3.1 字幕字号 24px | `caption-a11y.test.mjs` 19 项 + `verify-client` 40 项 | 无 | **够用**：client 端 `[12,14,18,24][...]` 已 grep 命中 |
 | 3.2 字幕宽度 | 同 3.1 | 无 | **够用** |
@@ -447,12 +447,12 @@
   - 全量 L1+L2+L3 = 46 分钟（含 idle 跳过可压到 36 分钟）
 - **基线状态**（代码基线 = `16072be`，Issue #15 R15-K 收口；前值 `465c253`（R15-G 收口）；现行约定取代码+lib 批、docs-only 提交不滚动基线；历史 `d7890a4`（R13 收口）/ `38cc23e`（R12 收口）/ `c4e2c3a`（R11 收口）/ `bb42829`（R9 收口）/ `7997b4a`（R8 收口）/ `77cb212`（R6 收口）/ `2b28539`（R5 收口）/ `6ddfb09`（R3 收口）/ `6995ae7`（R2）/ `d92f43b`（八批收口）/ `5e2d34f` / `0b63a13` 为历史陈述）：
   - `npm test` 827/827 全绿（53 文件串联）
-  - `/voice-mode/config` 返回 4 字段非 null（实证）
+  - `/hotline/config` 返回 4 字段非 null（实证）
   - lib BUILD_TAG = HEAD 短哈希（批 7P P2 起每批 rebuild 对齐；见 STATE 口径澄清）
 
 ## 最近一次实测记录（非基线默认值，仅供参考）
 
-> 以下为最近一次真机验证时 `curl /voice-mode/config` 返回的用户配置快照；与上方「默认值」表是两套不同语义，请勿混读。
+> 以下为最近一次真机验证时 `curl /hotline/config` 返回的用户配置快照；与上方「默认值」表是两套不同语义，请勿混读。
 
 - captionMaxWidth：2（90vw；用户在默认 1=70vw 基础上放宽）
 
@@ -460,6 +460,6 @@
 
 真机四项门禁（打断/回声/字幕/延迟）里，除了「回声消除实际听感」之外都可以离线先验证：
 
-    cd plugin/dsh-voice-mode && node test/offline-gates.mjs --write-doc
+    cd plugin/dsh-hotline && node test/offline-gates.mjs --write-doc
 
 用真实本地 VITS 合成一句话 → 送进真实 host ASR runtime（zipformer partial + Silero VAD + SenseVoice 定稿），断言：首包 partial 延迟（冷/热分开）、定稿文本与源文本覆盖率、detect 对人声/静音的判别、合成与定稿耗时。结果自动写入 docs/qa/offline-gates.md。当前基线：10/10 通过，热态首包 160ms、定稿覆盖 100%。

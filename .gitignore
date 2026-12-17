@@ -1,6 +1,6 @@
 node_modules/
 *.tgz
-!plugin/dsh-voice-mode/vendor/*.tgz
+!plugin/dsh-hotline/vendor/*.tgz
 *.log
 .DS_Store
 research/
@@ -21,11 +21,11 @@ pai3/
 docs/RELEASE-WORKFLOW.md
 docs/codex-native-imagegen-handoff.md
 docs/storefront-assets.md
-plugin/dsh-voice-mode/scripts/release.sh
-plugin/dsh-voice-mode/scripts/check-dsh-version.sh
+plugin/dsh-hotline/scripts/release.sh
+plugin/dsh-hotline/scripts/check-dsh-version.sh
 
-# 构建中间产物（产物只在 plugin/dsh-voice-mode/lib/，仓库根无 lib/ 产物）
-plugin/dsh-voice-mode/lib/.msedge-tts.meta.json
+# 构建中间产物（产物只在 plugin/dsh-hotline/lib/，仓库根无 lib/ 产物）
+plugin/dsh-hotline/lib/.msedge-tts.meta.json
 
 # Nix 与 direnv
 .direnv/

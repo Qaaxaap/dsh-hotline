@@ -1,6 +1,6 @@
 # 依赖升级政策
 
-本政策适用于 `plugin/dsh-voice-mode`。声明范围见 [package.json](../plugin/dsh-voice-mode/package.json)，开发和构建使用 [pnpm-lock.yaml](../plugin/dsh-voice-mode/pnpm-lock.yaml) 锁定的版本。
+本政策适用于 `plugin/dsh-hotline`。声明范围见 [package.json](../plugin/dsh-hotline/package.json)，开发和构建使用 [pnpm-lock.yaml](../plugin/dsh-hotline/pnpm-lock.yaml) 锁定的版本。
 
 ## 依赖与变更验证
 
@@ -12,11 +12,11 @@
 
 ## 重建内联依赖
 
-共享核心取自仓内 [vendor/voice-mode-core-0.1.0.tgz](../plugin/dsh-voice-mode/vendor/voice-mode-core-0.1.0.tgz)，锁文件同时记录文件路径与完整性。同步新包时，将压缩包与锁文件一起更新，再按[贡献指南](../CONTRIBUTING.md#本地开发)重建并提交 `lib/`。从插件目录运行 `node scripts/gen-third-party-notices.mjs` 同步随包声明，再运行 `node scripts/check-notices-versions.mjs` 校验声明版本。
+共享核心取自仓内 [vendor/voice-mode-core-0.1.0.tgz](../plugin/dsh-hotline/vendor/voice-mode-core-0.1.0.tgz)，锁文件同时记录文件路径与完整性。同步新包时，将压缩包与锁文件一起更新，再按[贡献指南](../CONTRIBUTING.md#本地开发)重建并提交 `lib/`。从插件目录运行 `node scripts/gen-third-party-notices.mjs` 同步随包声明，再运行 `node scripts/check-notices-versions.mjs` 校验声明版本。
 
 ## 实际模型回归
 
-使用同一段获准用于测试的普通话录音与同一份模型，在已发布版本与候选版本上复测流式转写、断句和定稿。记录系统、依赖版本、模型与文本差异。模型文件由 [src/models.ts](../plugin/dsh-voice-mode/src/models.ts) 按 SHA256 校验。自动化半程识别和真机验收步骤见[测试体系](qa/TEST-SYSTEM.md)。
+使用同一段获准用于测试的普通话录音与同一份模型，在已发布版本与候选版本上复测流式转写、断句和定稿。记录系统、依赖版本、模型与文本差异。模型文件由 [src/models.ts](../plugin/dsh-hotline/src/models.ts) 按 SHA256 校验。自动化半程识别和真机验收步骤见[测试体系](qa/TEST-SYSTEM.md)。
 
 [test/fixtures/zh-60s.wav](../test/fixtures/zh-60s.wav) 由 600 Hz 正弦波与静音组成，用于检查音频时长和停顿布局。评估转写、数字规范化或识别准确率时，需使用含可辨识语音和参考文本的样本。
 

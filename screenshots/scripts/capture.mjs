@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// capture.mjs —— dsh-voice-mode 截图脚本模板（Playwright + Chromium headless）
+// capture.mjs —— dsh-hotline 截图脚本模板（Playwright + Chromium headless）
 //
 // 用法：
 //   node screenshots/scripts/capture.mjs --id S01    # 只截 S01 一张
@@ -23,7 +23,7 @@
 const RAW_ARGS = process.argv.slice(2);
 
 function printHelp() {
-  console.log(`dsh-voice-mode 截图脚本（Playwright 模板）
+  console.log(`dsh-hotline 截图脚本（Playwright 模板）
 
 用法:
   node screenshots/scripts/capture.mjs --id <ID>   截指定一张（如 --id S01）
@@ -50,7 +50,7 @@ const DSH_COOKIE = process.env.DSH_COOKIE || '';
 
 // 10 张截图定义（与 screenshots/MANIFEST.md、plan §2.2 一一对应）
 const SHOTS = [
-  { id: 'S01', file: 'S01-install-config-4fields.png',  status: 'ready',  desc: '安装成功 + /voice-mode/config 返回 4 字段' },
+  { id: 'S01', file: 'S01-install-config-4fields.png',  status: 'ready',  desc: '安装成功 + /hotline/config 返回 4 字段' },
   { id: 'S02', file: 'S02-settings-chinese-labels.png', status: 'ready',  desc: '设置面板中文标签（字幕字号/字幕宽度等新字段）' },
   { id: 'S05', file: 'S05-caption-24px-90vw.png',       status: 'ready',  desc: '字幕 24px + 90vw（先在设置里把字幕字号调到特大）' },
   { id: 'S06', file: 'S06-backchannel-yield.png',       status: 'manual', desc: '让位语义「嗯」跳句（需麦克风）' },
@@ -162,10 +162,10 @@ async function main() {
       const outPath = outputDir + shot.file;
 
       if (shot.id === 'S01') {
-        // S01：先用 Node 原生 fetch 校验 /voice-mode/config 的 4 个字段，再截页面
+        // S01：先用 Node 原生 fetch 校验 /hotline/config 的 4 个字段，再截页面
         let ok = true;
         try {
-          const res = await fetch(`${DSH_URL}/voice-mode/config`);
+          const res = await fetch(`${DSH_URL}/hotline/config`);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.json();
           const bad = CONFIG_FIELDS.filter((f) => data[f.key] === null || data[f.key] === undefined || typeof data[f.key] !== f.type);
@@ -173,7 +173,7 @@ async function main() {
             console.warn(`警告：S01 字段校验异常：${bad.map((b) => `${b.key}(期望 ${b.type})`).join('、')}`);
             ok = false;
           } else {
-            console.log('S01 /voice-mode/config 5 字段全部非 null 且类型正确 ✓');
+            console.log('S01 /hotline/config 5 字段全部非 null 且类型正确 ✓');
           }
         } catch (err) {
           console.warn(`警告：S01 config 请求失败：${err.message}（仍会截屏当前页面）`);

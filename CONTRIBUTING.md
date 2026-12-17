@@ -2,7 +2,7 @@
 
 欢迎提交缺陷报告、文档修正和代码贡献。参与讨论与提交贡献即表示同意遵守本项目的[社区行为准则](CODE_OF_CONDUCT.md)。回复时沿用议题或 PR 作者的语言。
 
-本仓库是 **Hotline**（[Qaaxaap/dsh-hotline](https://github.com/Qaaxaap/dsh-hotline)），基于 qishuilalala/dsh-voice-mode 的 MIT 代码。当前基线仍沿用上游包名、插件目录、设置命名空间、HTTP 前缀和缓存路径（dsh-voice-mode / voice-mode）；改名与迁移在后续代码阶段进行。
+本仓库是 **Hotline**（[Qaaxaap/dsh-hotline](https://github.com/Qaaxaap/dsh-hotline)），基于 qishuilalala/dsh-voice-mode 的 MIT 代码。项目身份已改为 `dsh-hotline` / `hotline`：包名、插件目录 `plugin/dsh-hotline`、设置命名空间与文件 `hotline` / `hotline.settings.json`、HTTP 前缀 `/hotline` 和模型缓存 `~/.cache/dsh-hotline/models` 均已同步。旧 `dsh-voice-mode` 设置不迁移。
 
 ## 报告问题
 
@@ -51,7 +51,7 @@ just check
 
 - 新增或修改的测试使用 Node 内置 `node:test`，不要新写自写的 `t()` 断言器；存量测试可以按文件逐步迁移。
 - 测试行为、边界和失败路径。源码字符串或结构锁只保留无法用行为测试覆盖且对应明确安全或架构后果的不变量，并写清它防止的具体用户可见故障或安全边界。
-- 不要用真实等待计时器验证退避、重试或超时；用可注入时钟、deferred gate 或缩小预算。真实付费接口和需要本机凭据的脚本不进入默认套件，[l4-real-llm.mjs](plugin/dsh-voice-mode/test/l4-real-llm.mjs) 通过 `pnpm run verify:l4` 手动运行。
+- 不要用真实等待计时器验证退避、重试或超时；用可注入时钟、deferred gate 或缩小预算。真实付费接口和需要本机凭据的脚本不进入默认套件，[l4-real-llm.mjs](plugin/dsh-hotline/test/l4-real-llm.mjs) 通过 `pnpm run verify:l4` 手动运行。
 - 默认套件自动发现 `test/*.test.mjs`；需要显式执行的额外入口写在 `scripts/test-files.txt`。需要凭据或模型缓存的手动脚本不要命名为 `.test.mjs`。
 - 测试不要依赖宿主 locale。需要中文或英文文案时，显式设置 `document.documentElement.lang` 或 stub `navigator.language`；Node 的 `navigator.language` 会跟随 `LANG`。
 
@@ -69,7 +69,7 @@ just check
 从仓库根目录进入插件目录，按锁文件安装并检查已有产物。
 
 ```bash
-cd plugin/dsh-voice-mode
+cd plugin/dsh-hotline
 pnpm install --frozen-lockfile
 pnpm run check:lib-drift
 ```

@@ -17,7 +17,7 @@ async function main() {
     const bootJson = boot ? JSON.stringify(boot) : ''
     return {
       hasBoot: !!boot,
-      bootHasVoice: bootJson.includes('dsh-voice-mode'),
+      bootHasVoice: bootJson.includes('dsh-hotline'),
       textareas: document.querySelectorAll('textarea').length,
       buttons: Array.from(document.querySelectorAll('button')).map((b) =>
         (b.textContent || '').trim(),

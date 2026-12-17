@@ -13,7 +13,7 @@
 | 维度 | 支持范围与机制 | 降级与已知边界 |
 | --- | --- | --- |
 | **dsh 宿主版本** | `>=0.1.1-rc.2 <0.4.0-0`（现行 11 版 CI 类型矩阵与锚点守卫，历史 34 版归档） | `≤0.1.6` 走 `ctx.settings.register`；`≥0.1.7` 走 `$DSH_HOME/voice-mode.settings.json` 覆盖层与 `/voice-mode/settings`，热切换行为一致；`<0.4.0-0` 防止未验证 0.4 线预发布被自动放行（0.3.x 宿主自身要求 Node 24+） |
-| **Node.js 运行时** | `>=18.0.0`（CI 实测 Node 18 / 22 安装与导入，发布环境 Node 24；仓库单测直引 `.ts` 需 Node ≥22.18） | 官方 Electron 桌面端内运行本地 `kokoro` 时自动探测系统 `PATH` 或 `DSHVM_NODE` 上的独立 Node ≥18 子进程；未安装独立 Node 时返回 `kokoro_needs_node` 可操作提示 |
+| **Node.js 运行时** | `>=18.0.0`（CI 实测 Node 18 / 22 安装与导入，发布环境 Node 24；仓库单测直引 `.ts` 需 Node ≥22.18） | 官方 Electron 桌面端内运行本地 `kokoro` 时自动探测系统 `PATH` 或 `HOTLINE_NODE` 上的独立 Node ≥18 子进程；未安装独立 Node 时返回 `kokoro_needs_node` 可操作提示 |
 | **操作系统与 CPU 架构** | WASM 识别（zipformer2 + Silero VAD + SenseVoice）与纯 WASM 本地 `vits` 跨平台通用；原生 `kokoro`（`sherpa-onnx-node`）预编译覆盖 macOS `arm64/x64`、Linux `x64/arm64`（glibc）、Windows `x64/ia32` | `sherpa-onnx-node` 仅在选择 `kokoro` 时按需动态加载：Windows `arm64` 或 Linux `musl` 等无预编译原生插件的平台不会拖崩 `vits` 或在线引擎 |
 | **桌面端与浏览器** | DSH 官方桌面端（Electron）、Chrome / Edge 103+、Firefox 100+、Safari 16+（要求安全上下文 `localhost` / `HTTPS` / `dsh-app://`） | 采集优先 `AudioWorklet`、自动回退 `ScriptProcessor` 并按实际采样率重采样；Safari/耳机无原生 `echoCancellation` 时自动启用 `NlmsAec` 并在 `detect` 档回落朗读期手动打断；macOS 兼容 `ctrl+click` 右键防误触；触屏粗指针自动展示旁侧 `⋯` 快捷菜单 |
 
@@ -28,7 +28,7 @@ bash scripts/verify-dual.sh --full          # 34 版锚点/双端类型 + 31 核
 bash scripts/typecheck-dual.sh 0.2.2-rc.5   # 仅复验该版 host/client 类型
 ```
 
-核心路径可用 `DSHVM_CORE_ROOT` 指向测试目录；单个自定义入口仍用 `smoke-runtime.sh <bin.js> <port>`。历史 `0.1.2-rc.1`、`0.1.5-rc.1`、`0.1.7-alpha.1` 在全集台架里只有锚点/类型层；历史 L3 客户端环境缺口和 L4/真机未验项仍以各节记录为准。默认选版缩减不等于补齐证据，支持声明与运行时默认值均不改变。
+核心路径可用 `HOTLINE_CORE_ROOT` 指向测试目录；单个自定义入口仍用 `smoke-runtime.sh <bin.js> <port>`。历史 `0.1.2-rc.1`、`0.1.5-rc.1`、`0.1.7-alpha.1` 在全集台架里只有锚点/类型层；历史 L3 客户端环境缺口和 L4/真机未验项仍以各节记录为准。默认选版缩减不等于补齐证据，支持声明与运行时默认值均不改变。
 
 ## 1. 接口面全枚举（第一性原理）
 
@@ -168,7 +168,7 @@ mic 实际渲染由真实实例佐证：配置完整的 dsh 0.1.1-rc.2 上 `docu
 > `npm install` 拉到合并后的 0.1.2-alpha.5 类型 → 再跑一次。两次均 host/client 通过，
 > 覆盖面与 `typecheck-dual.sh` 一致。
 
-> 当前 `verify-dual.sh` 用 `DSHVM_CORE_ROOT` 指定隔离核心根目录，位置参数为版本号；Windows 可用 Git Bash 路径设置该变量。单个自定义核心入口改用 `bash scripts/smoke-runtime.sh <bin.js> <port>`。
+> 当前 `verify-dual.sh` 用 `HOTLINE_CORE_ROOT` 指定隔离核心根目录，位置参数为版本号；Windows 可用 Git Bash 路径设置该变量。单个自定义核心入口改用 `bash scripts/smoke-runtime.sh <bin.js> <port>`。
 
 ---
 
@@ -584,7 +584,7 @@ class AgentDefaultModelConfig extends Service {
   2. 请求转发会**删除 `Origin`/`Host`/`Sec-Fetch-Site` 并改写 Cookie**；`security.ts:sameOriginRequest` 在无 Origin 时放行（`if (!origin) return true`），Host 侧回环检查来自 Electron 主进程对 127.0.0.1 的请求 ✅（`/voice-mode/*` 含 SSE 流式与新增 `/settings` 均走同一路径）。
   3. 自定义协议特权含 `standard/secure/supportFetchAPI/corsEnabled/stream` → 安全上下文，`getUserMedia` 与 AudioWorklet（Blob 内联）可用；麦克风仅放行主框架 `dsh-app://app` 的音频请求，插件在主框架 ✅；macOS 授权/entitlement 由官方打包提供。
   4. ASR/SenseVoice 走 sherpa-onnx **WASM**（worker_threads），与 Electron 的 Node 无 ABI 依赖 ✅；`msedge-tts` 纯 JS ✅。
-  5. ✅（已实测并修复，2026-10-02）**本地 Kokoro 引擎**：在 Electron 44.0.0 / Node 24.18.1（`ELECTRON_RUN_AS_NODE=1 --expose-internals`，与官方桌面端宿主同款）下，`sherpa-onnx-node` 的 `generate()` 抛 `Error: External buffers are not allowed`（Electron V8 内存笼拒绝 N-API 外部缓冲区），普通 Node 正常；WASM 路径不可替代（Kokoro WASM 输出 NaN 且 RTF 极差）。修复：宿主是 Electron 时，为 Kokoro 子进程另找真 Node ≥18（env `DSHVM_NODE` 优先，其次 PATH 上的 `node`）作 `fork` 的 `execPath`；找不到则以明确提示失败（切换 Edge/VITS）。vits（WASM）、Edge（纯 JS）、ASR（WASM）在 Electron 下均实测正常；全部 33 个单测套件在 Electron 运行时下通过。实现与单测：`src/tts-runtime.ts`、`test/tts-runtime.test.mjs`；冒烟：`DSHVM_HOST_CMD=… DSHVM_TTS_SMOKE=1 bash scripts/smoke-runtime.sh`。
+  5. ✅（已实测并修复，2026-10-02）**本地 Kokoro 引擎**：在 Electron 44.0.0 / Node 24.18.1（`ELECTRON_RUN_AS_NODE=1 --expose-internals`，与官方桌面端宿主同款）下，`sherpa-onnx-node` 的 `generate()` 抛 `Error: External buffers are not allowed`（Electron V8 内存笼拒绝 N-API 外部缓冲区），普通 Node 正常；WASM 路径不可替代（Kokoro WASM 输出 NaN 且 RTF 极差）。修复：宿主是 Electron 时，为 Kokoro 子进程另找真 Node ≥18（env `HOTLINE_NODE` 优先，其次 PATH 上的 `node`）作 `fork` 的 `execPath`；找不到则以明确提示失败（切换 Edge/VITS）。vits（WASM）、Edge（纯 JS）、ASR（WASM）在 Electron 下均实测正常；全部 33 个单测套件在 Electron 运行时下通过。实现与单测：`src/tts-runtime.ts`、`test/tts-runtime.test.mjs`；冒烟：`HOTLINE_HOST_CMD=… HOTLINE_TTS_SMOKE=1 bash scripts/smoke-runtime.sh`。
   6. 设置覆盖层位于 `$DSH_HOME`（桌面端与 CLI 共用同一 home），`profileContext.home` 取不到时回退 `$DSH_HOME`/`~/.dsh` ✅。
 - 桌面端运行时等价验证（2026-10-02，Linux 上以 Electron 44.0.0 RunAsNode 作宿主）：已安装形态的完整冒烟（宿主端点、中英文界面、设置页写入/迁移/热切换、引擎合成）在 dsh 0.1.7-rc.2 / 0.2.0-rc.2 通过；同环境下 0.7.15 复现 issue #12（`/voice-mode/*` 404、mic 不渲染）。**仍无法在服务器上验证**：Windows/macOS 的 Electron 主进程与自定义协议 `dsh-app://`、系统麦克风授权、Windows 路径与 PATH 行为（其中 Origin/Host 被剥离的请求已由 `security.ts` 判定单测覆盖：无 Origin 放行、回环放行、跨站拒绝）。
 
@@ -685,7 +685,7 @@ class AgentDefaultModelConfig extends Service {
   - 15 版锚点 9/9 + 15 版 host/client 双 typecheck 全绿；
   - 12 个隔离核心 runtime 冒烟全绿（0.1.1-rc.2 / 0.1.5-rc.3 / 0.1.6-alpha.2 / 0.1.7-alpha.2 / 0.1.7-rc.1 / 0.1.7-rc.2 / 0.2.0-rc.1 / 0.2.0-rc.2 / 0.2.1-alpha.1 / .2 / .3 + 线上全局 0.2.0-rc.2）；
   - 真 LLM + 真实语音闭环（说话→识别→自动发送→LLM 回复→Edge 朗读帧到达客户端）在 0.2.1-alpha.3、线上 0.2.0-rc.2、0.1.7-rc.2 上通过；
-  - **负面路径**（`DSHVM_VOICE_LOOP=1 DSHVM_TTS_DOWN=1 bash scripts/full-e2e.sh <核心> <端口>`，预加载 `scripts/fixtures/block-edge-tts.cjs` 让 Edge 域名连接一律失败）：host 连续跳过计数到达 2，客户端出现「云端朗读暂不可用」可行动提示；反向验证（换回改动前的 lib）这两条断言都变红。
+  - **负面路径**（`HOTLINE_VOICE_LOOP=1 HOTLINE_TTS_DOWN=1 bash scripts/full-e2e.sh <核心> <端口>`，预加载 `scripts/fixtures/block-edge-tts.cjs` 让 Edge 域名连接一律失败）：host 连续跳过计数到达 2，客户端出现「云端朗读暂不可用」可行动提示；反向验证（换回改动前的 lib）这两条断言都变红。
 - 测试装置修复（与插件代码无关）：`smoke-runtime.sh` 补就绪等待——旧核心先打印 URL 后监听，curl 连接被拒会因 `set -e` 以 exit 7 误杀；原写法 `curl -w ... || echo "000"` 在失败时输出 `000000` 而永远判「已就绪」，`full-e2e.sh` 同款写法一并修正；`ensure-core.sh` 对 0.1.0-*/0.1.1-* 自动打 `DSH_TEST_SKIP_HMR_WATCH` 夹具（先 cp 出新 inode 再覆盖，不改 pnpm store 里的共享文件），`verify-dual.sh` 的 0.1.1 冒烟带上该环境变量。
 - 说明：msedge-tts 2.1.0 把 Edge TTS 端点换为 `api.msedgeservices.com`（旧版为 `speech.platform.bing.com`），夹具按两个域名都拦。
 
@@ -704,7 +704,7 @@ class AgentDefaultModelConfig extends Service {
 | L1 锚点（9 个 client.inject 包） | ✅ 9/9 | ✅ 9/9 |
 | L2 双 typecheck（cordis 映射已补：alpha.4/5→4.0.5-alpha.2、rc.2→4.0.5） | ✅ host + client | ✅ host + client |
 | L3 runtime 冒烟（boot + 三端点 + mic 渲染 en/zh + console 0 error + 设置卡片/迁移/写入/刷新保留/专属页/双语卡片/语言热切换/覆盖层落盘/引擎热切换/非法值 400/未知键 400/跨源 403，共 16 断言） | ✅ 16/16 | ✅ 16/16 |
-| L4 真 LLM + 真实语音闭环（DSHVM_VOICE_LOOP=1） | ✅ 4 帧 SSE 音频 / 0 tts-error；识别命中「天气」「识别」、朗读帧到达客户端 | ✅ 4 帧 SSE 音频 / 0 tts-error；同上 |
+| L4 真 LLM + 真实语音闭环（HOTLINE_VOICE_LOOP=1） | ✅ 4 帧 SSE 音频 / 0 tts-error；识别命中「天气」「识别」、朗读帧到达客户端 | ✅ 4 帧 SSE 音频 / 0 tts-error；同上 |
 
 - **冒烟脚本适配（测试装置变更，插件 src/lib 零改动）**：`scripts/smoke-settings.mjs` ① `openSettings()` 增加第三条路径——More 菜单找不到 Settings 时走「Account menu → Settings」（0.2.1-alpha.4/5+），旧路径（直接按钮 / More 菜单）保持不变，老宿主无回归；② 新增 `dismissSignInGate()`：引导后出现登录门时点 × 关闭（幂等，无门零动作），在三个 `dismissOnboarding()` 调用点、刷新后、`openVoiceSection` 内联引导循环后均接入；③ `openVoiceSection` 的内联引导循环后补门关闭（中文上下文此前被门挡住导致「中文界面卡片」断言失败）。适配后两版 16/16 全绿；对照组（线上 0.2.0-rc.2）同脚本 16/16 通过，证实适配无旧宿主回归。
 - **`engines.dsh` 口径变更（用户 2026-10-19 拍板 D1）**：`">=0.1.1-rc.2"`（无上界）→ `">=0.1.1-rc.2 <0.3.0"`。理由：alpha.4 起硬校验下，无上界意味着未来破坏性 major 仍会被放行到未测试宿主（0.1.7 settingsScope 事故事前无任何拦截）；官方 publish.zh.md 推荐带上界（示例 `">=0.2.0 <0.3.0"`），且官方 market 兼容性判定对宽范围会判全兼容（#9907）。已实测范围 0.1.1-rc.2 → 0.2.1-rc.2 全部落在界内；0.3.0 上线前需重新验证并扩范围。
@@ -715,8 +715,8 @@ class AgentDefaultModelConfig extends Service {
 
 - 背景：Issue #15 十项反馈的批 1-7（打断抢救/steer 直提交/partial 回填/快速准确模式+LLM 纠错/发送延迟解耦/生效反馈/静默路径提示）全部入库后，按批 8 口径对 0.2.1-alpha.5 与 0.2.1-rc.2 两个 next 通道核心重跑 runtime 冒烟（隔离 DSH_HOME + 本仓库 link + headless chromium）。
 - **0.2.1-rc.2：全量通过**——host 三端点 200、mic 按钮 en/zh 渲染、console 0 error、设置卡片入口（Plugins 详情页）/旧 settings.yaml 迁移/写入生效/刷新保留/Settings→语音模式专属页/双语卡片/语言热切换/覆盖层落盘/引擎热切换/非法值 400/未知键 400/跨源 403 全断言通过（与本仓库当前构建，含批 1-7 全部改动）。
-- **0.2.1-alpha.5：设置卡片探针稳定失败（3/3），但已实证非本仓库回归**：① 同核心同脚本重跑两次均「找不到设置卡片（Plugins 详情页与 Settings→Plugins 两处均无）」；② **A/B 对照**——同一核心同一脚本跑**发布包 0.7.25**（DSHVM_SPEC=0.7.25，未经批 1-7 改动的线上代码）同样失败；③ 而 §19（同日 11:37）记录同探针在 alpha.5 上 16/16 全过。mic 按钮渲染与 console 0 error 在失败轮次中均通过——插件加载与客户端渲染正常，失败面限于设置卡片的导航可达性。判定：环境/探针侧问题（alpha.5 的 UI 导航序列或首次运行态），非插件代码回归；rc.2（0.2.1 正式版候选，更重要目标）全量通过。**遗留登记**：alpha.5 的设置卡片探针失败待用户侧（Windows 桌面端）复跑确认；若复现需按 §19 机制性变化②（Account menu → Settings → Voice Mode）扩探针路由。
-- 未跑层（如实声明缺口）：L4 真语音闭环（DSHVM_VOICE_LOIC/VOICE_CHAIN 需本机缓存 VITS/zipformer 模型，本次未启用）；**桌面端 Electron 冒烟（真 Electron + Xvfb/Windows 宿主）未跑**——本服务器无桌面环境，历史先例（v0.7.25 批 5）在 Windows 宿主执行，已登记 must-verify-manually 交用户侧补跑（0.2.1-alpha.5/rc.2 两个核心）。
+- **0.2.1-alpha.5：设置卡片探针稳定失败（3/3），但已实证非本仓库回归**：① 同核心同脚本重跑两次均「找不到设置卡片（Plugins 详情页与 Settings→Plugins 两处均无）」；② **A/B 对照**——同一核心同一脚本跑**发布包 0.7.25**（HOTLINE_SPEC=0.7.25，未经批 1-7 改动的线上代码）同样失败；③ 而 §19（同日 11:37）记录同探针在 alpha.5 上 16/16 全过。mic 按钮渲染与 console 0 error 在失败轮次中均通过——插件加载与客户端渲染正常，失败面限于设置卡片的导航可达性。判定：环境/探针侧问题（alpha.5 的 UI 导航序列或首次运行态），非插件代码回归；rc.2（0.2.1 正式版候选，更重要目标）全量通过。**遗留登记**：alpha.5 的设置卡片探针失败待用户侧（Windows 桌面端）复跑确认；若复现需按 §19 机制性变化②（Account menu → Settings → Voice Mode）扩探针路由。
+- 未跑层（如实声明缺口）：L4 真语音闭环（HOTLINE_VOICE_LOIC/VOICE_CHAIN 需本机缓存 VITS/zipformer 模型，本次未启用）；**桌面端 Electron 冒烟（真 Electron + Xvfb/Windows 宿主）未跑**——本服务器无桌面环境，历史先例（v0.7.25 批 5）在 Windows 宿主执行，已登记 must-verify-manually 交用户侧补跑（0.2.1-alpha.5/rc.2 两个核心）。
 - 结论：批 1-7 变更在 0.2.1-rc.2 上全链路验证通过；alpha.5 的设置卡片探针失败为环境性问题（A/B 已排除插件回归），遗留用户侧复跑。
 
 ## 21. engines.dsh 上界语义与发布门禁（2026-10-23，OQ4 / OQ3 / I-17 落地）
@@ -754,7 +754,7 @@ class AgentDefaultModelConfig extends Service {
 ### 遗留（未跑层，如实登记）
 
 - **L4 真 LLM 端到端本轮无法完成——环境/凭据侧原因，与版本无关**：rc.3 上跑 `full-e2e.sh` 得「RPC 三步全 ok、accepted:true，但 SSE 音频帧 0、回复正文为空」；**rc.2 对照组用同一脚本、同一凭据得到完全相同的结果**（排除版本回归）。根因直查到位：隔离 profile 使用的 `DEEPSEEK_API_KEY`（取自本机环境变量）直连 `api.deepseek.com` 返回 **HTTP 402 `Insufficient Balance`**（2026-10-26 实测，密钥值不落盘/不进文档）→ **L4 仍为未覆盖层**，待密钥恢复后补跑 rc.3。
-- **L4 真实语音闭环（`DSHVM_VOICE_LOOP=1`）未跑**：需本机已缓存 VITS/zipformer 模型（实测本机无模型缓存，缺失时会触发数百 MB 下载）。
+- **L4 真实语音闭环（`HOTLINE_VOICE_LOOP=1`）未跑**：需本机已缓存 VITS/zipformer 模型（实测本机无模型缓存，缺失时会触发数百 MB 下载）。
 - **桌面端 Electron 冒烟（真 Electron + Xvfb / Windows 宿主）未跑**：本服务器无桌面环境，沿用历史先例登记到 `docs/qa/must-verify-manually.md`，交用户侧补跑（0.2.1-rc.3 核心）。
 
 ## 23. 0.2.1-rc.4 / 0.2.2-alpha.2 复核（2026-10-28，CI 巡检后主动扩展矩阵）

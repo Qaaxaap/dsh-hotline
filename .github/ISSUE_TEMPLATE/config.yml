@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/Qaaxaap/dsh-hotline/security/advisories/new
     about: 请勿在公开 Issue 中披露可利用的安全漏洞细节，请在此私密提交 / Please report security issues privately here
   - name: 📖 使用文档与常见问题排查 / Documentation & Troubleshooting
-    url: https://github.com/Qaaxaap/dsh-hotline/blob/main/plugin/dsh-voice-mode/README.md
-    about: 查看 Hotline fork 的使用文档与常见故障排查；当前基线包名仍为 dsh-voice-mode / Check usage docs and troubleshooting; the current baseline package name is still dsh-voice-mode
+    url: https://github.com/Qaaxaap/dsh-hotline/blob/main/plugin/dsh-hotline/README.md
+    about: 查看 Hotline fork 的使用文档与常见故障排查；当前包名为 dsh-hotline / Check usage docs and troubleshooting; the current package name is dsh-hotline

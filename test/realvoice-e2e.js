@@ -16,7 +16,7 @@ async function main() {
   const partSeen = { partial: 0, final: 0 }
   page.on('response', async (res) => {
     const u = res.url()
-    if (!u.includes('/voice-mode/asr')) return
+    if (!u.includes('/hotline/asr')) return
     try {
       const t = await res.text()
       const j = JSON.parse(t)
@@ -52,8 +52,8 @@ async function main() {
   } finally {
     try {
       await page.evaluate(async () => {
-        const st = await (await fetch('/voice-mode')).json()
-        if (st.active) await fetch('/voice-mode/toggle', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: st.active, on: false }) })
+        const st = await (await fetch('/hotline')).json()
+        if (st.active) await fetch('/hotline/toggle', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: st.active, on: false }) })
       })
     } catch { /* ignore */ }
     await browser.close().catch(() => {})

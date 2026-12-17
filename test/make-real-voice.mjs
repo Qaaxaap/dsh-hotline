@@ -12,7 +12,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const pluginDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'plugin', 'dsh-voice-mode')
+const pluginDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'plugin', 'dsh-hotline')
 const req = createRequire(join(pluginDir, 'package.json'))
 const { MsEdgeTTS } = req('msedge-tts')
 const { chromium } = req('playwright-core')

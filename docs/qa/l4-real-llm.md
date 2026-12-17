@@ -19,9 +19,9 @@ L4（真实 LLM 生成 → 语音播报）长期是「未闭环」项：此前�
 
 ## 凭据解析（永不落盘、永不打印）
 
-- **MiMo**：`DSHVM_MIMO_API_KEY` → `MIMO_API_KEY` → **运行中 dsh 进程环境**（`/proc/<pid>/environ`，需 root）→ 主机配置字面量。
+- **MiMo**：`HOTLINE_MIMO_API_KEY` → `MIMO_API_KEY` → **运行中 dsh 进程环境**（`/proc/<pid>/environ`，需 root）→ 主机配置字面量。
   - 注意：主机配置里的 `mimoTts.apiKey` 常写成 `!!js process.env.MIMO_API_KEY`，那是**表达式不是密钥**，脚本会识别并跳过（早期误把表达式当密钥发出去会导致 `Invalid API Key`）。
-- **LLM**：`DSHVM_LLM_BASE_URL` + `DSHVM_LLM_API_KEY` + `DSHVM_LLM_MODEL` → 否则按 `OPENROUTER_API_KEY` → `DEEPSEEK_API_KEY` 顺序尝试，记录实际生效通道。
+- **LLM**：`HOTLINE_LLM_BASE_URL` + `HOTLINE_LLM_API_KEY` + `HOTLINE_LLM_MODEL` → 否则按 `OPENROUTER_API_KEY` → `DEEPSEEK_API_KEY` 顺序尝试，记录实际生效通道。
 
 ## 跳过语义
 
@@ -29,8 +29,8 @@ L4（真实 LLM 生成 → 语音播报）长期是「未闭环」项：此前�
 
 ## 生产实例旁证（2026-11-27）
 
-除脚本内的直连验证外，另核对过**运行中实例的真实生产路径**：`GET /voice-mode/config` 报告
-`ttsEngine=mimo`、`ttsKeyPresent=true`、`audioMime=audio/wav`；`POST /voice-mode/preview`（走同一队列与同一引擎）
+除脚本内的直连验证外，另核对过**运行中实例的真实生产路径**：`GET /hotline/config` 报告
+`ttsEngine=mimo`、`ttsKeyPresent=true`、`audioMime=audio/wav`；`POST /hotline/preview`（走同一队列与同一引擎）
 返回 `HTTP 200`、169 KB `audio/wav`。说明「MiMo 已配置可用」不是脚本内自证，而是线上路径可复核。
 
 ## 在 CI 里真跑（可选）

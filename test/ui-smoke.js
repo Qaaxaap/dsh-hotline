@@ -1,4 +1,4 @@
-// dsh-voice-mode 独立 UI 冒烟验证（headless，不干扰用户浏览器）
+// dsh-hotline 独立 UI 冒烟验证（headless，不干扰用户浏览器）
 const { chromium } = require('./_playwright')
 
 const BASE = process.env.BASE || 'http://127.0.0.1:3018'
@@ -33,14 +33,14 @@ async function main() {
   const boot = await page.evaluate(() => {
     const w = window
     return {
-      hasVoice: !!w.__DSH_BOOT__ && JSON.stringify(w.__DSH_BOOT__).includes('dsh-voice-mode'),
+      hasVoice: !!w.__DSH_BOOT__ && JSON.stringify(w.__DSH_BOOT__).includes('dsh-hotline'),
       bootEntries: w.__DSH_BOOT__ ? Object.keys(w.__DSH_BOOT__).slice(0, 5) : [],
     }
   })
-  console.log('BOOT voice-mode:', boot.hasVoice)
+  console.log('BOOT hotline:', boot.hasVoice)
 
   // 2. 语音按钮出现
-  const micBtn = page.locator('[data-dshvm="mic"]').first()
+  const micBtn = page.locator('[data-hotline="mic"]').first()
   await dismissOnboarding(page)
   await micBtn.waitFor({ timeout: 20000 })
   console.log('MIC button found, text =', await micBtn.textContent())
@@ -55,7 +55,7 @@ async function main() {
 
   // 4. host 状态确认
   const st = await page.evaluate(async () => {
-    const r = await fetch('/voice-mode')
+    const r = await fetch('/hotline')
     return r.json()
   })
   console.log('host active after enter =', st.active)
@@ -65,7 +65,7 @@ async function main() {
   await page.waitForTimeout(800)
   console.log('after Ctrl+Shift+V, button text =', await micBtn.textContent())
   const st2 = await page.evaluate(async () => {
-    const r = await fetch('/voice-mode')
+    const r = await fetch('/hotline')
     return r.json()
   })
   console.log('host active after hotkey =', st2.active)
@@ -79,7 +79,7 @@ async function main() {
   await page.waitForTimeout(600)
   console.log('after typing, button text =', await micBtn.textContent())
   const st3 = await page.evaluate(async () => {
-    const r = await fetch('/voice-mode')
+    const r = await fetch('/hotline')
     return r.json()
   })
   console.log('host active after typing =', st3.active)
@@ -90,7 +90,7 @@ async function main() {
   await page2.goto(BASE, { waitUntil: 'domcontentloaded' })
   await page2.waitForTimeout(2500)
   await dismissOnboarding(page2)
-  const mic2 = page2.locator('[data-dshvm="mic"]').first()
+  const mic2 = page2.locator('[data-hotline="mic"]').first()
   await mic2.waitFor({ timeout: 20000 })
   await mic2.click()
   await page.waitForTimeout(800)
@@ -107,16 +107,16 @@ async function main() {
         fetch('/api/settings.update', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ type: 'client-request', rpcId: 'ui-smoke', method: 'settings.update', payload: { ns: 'voice-mode', patch: p } }),
+          body: JSON.stringify({ type: 'client-request', rpcId: 'ui-smoke', method: 'settings.update', payload: { ns: 'hotline', patch: p } }),
         }).then((r) => r.json()),
       patch,
     )
-  const hostActive = () => page.evaluate(async () => (await fetch('/voice-mode')).json().then((d) => d.active))
+  const hostActive = () => page.evaluate(async () => (await fetch('/hotline')).json().then((d) => d.active))
 
   // 8. hold 模式：长按发送、短按退出（/asr 拦截返回假文本；静音假麦克风无真实语音）
   await setSettings({ mode: 'hold' })
   await page.waitForTimeout(300)
-  await page.route('**/voice-mode/asr*', (route) => {
+  await page.route('**/hotline/asr*', (route) => {
     const final = new URL(route.request().url()).searchParams.get('final') === '1'
     void route.fulfill({
       status: 200,

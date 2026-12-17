@@ -1,4 +1,4 @@
-// dsh-voice-mode 输出链路端到端验证（独立 headless，不干扰用户 GUI）
+// dsh-hotline 输出链路端到端验证（独立 headless，不干扰用户 GUI）
 // 流程：打开页面 -> 进语音模式 -> 页面内启动 SSE 帧收集器 -> 新会话发消息
 //       -> agent 回复 -> 校验 text-delta 过滤后的 TTS 音频帧到达
 const { chromium } = require('./_playwright')
@@ -36,7 +36,7 @@ async function main() {
   await page.evaluate(() => {
     const w = window
     w.__voiceFrames = []
-    w.__voiceES = new EventSource('/voice-mode/stream')
+    w.__voiceES = new EventSource('/hotline/stream')
     w.__voiceES.addEventListener('audio', (e) => {
       try {
         w.__voiceFrames.push({ kind: 'audio', frame: JSON.parse(e.data) })
@@ -58,7 +58,7 @@ async function main() {
   await page.keyboard.press('Control+Shift+V')
   await page.waitForTimeout(800)
   const st0 = await page.evaluate(async () => {
-    const r = await fetch('/voice-mode')
+    const r = await fetch('/hotline')
     return r.json()
   })
   console.log('进入模式后 host active =', st0.active)
@@ -69,7 +69,7 @@ async function main() {
       await mic.click()
       await page.waitForTimeout(800)
       const st1 = await page.evaluate(async () => {
-        const r = await fetch('/voice-mode')
+        const r = await fetch('/hotline')
         return r.json()
       })
       console.log('点击麦克风后 host active =', st1.active)
@@ -121,9 +121,9 @@ async function main() {
   // 卫生：探针结束退出语音模式（防遗留 active 占用全局单活，污染后续会话）。
   await page.evaluate(async () => {
     try {
-      const st = await (await fetch('/voice-mode')).json()
+      const st = await (await fetch('/hotline')).json()
       if (st.active) {
-        await fetch('/voice-mode/toggle', {
+        await fetch('/hotline/toggle', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ sessionId: st.active, on: false }),

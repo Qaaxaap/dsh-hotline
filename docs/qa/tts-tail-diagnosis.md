@@ -6,7 +6,7 @@
 
 - 每轮 AI 回复的**最后一句从不朗读**；到**下一轮回复开始时**才被念出来。
 - 与句子数无关（单句回复也静默）；与引擎无关（本地 vits 亦复现）；`readAloud=voice/always` 都复现。
-- 环境：dsh-voice-mode 0.7.46、dsh 0.2.2-rc.5、Windows、toggle 模式、Edge 引擎。
+- 环境：上游 `dsh-voice-mode` 0.7.46（改名前的基线）、dsh 0.2.2-rc.5、Windows、toggle 模式、Edge 引擎。
 
 ## 已排除（每条都有实测证据，不要重复怀疑）
 
@@ -83,11 +83,11 @@
 
 ## 一键取证（下次复现时按此抓数据）
 
-1. **宿主侧**：以 `DSHVM_TTS_DEBUG=1` 重启 dsh（`systemctl restart dsh.service` 或对应 profile），复现一轮回复，抓服务日志：
+1. **宿主侧**：以 `HOTLINE_TTS_DEBUG=1` 重启 dsh（`systemctl restart dsh.service` 或对应 profile），复现一轮回复，抓服务日志：
    - 每句应有 `frame sid=… seq=N kind=data/final`；
    - 回合结束应有 `idle sid=… from=pump-drain|noteTurnEnd`；
    - 判读：若**尾句 final 帧存在且早于 idle** → 宿主已尽责，问题在客户端播放或输出设备；若**尾句 final 帧缺失** → 回到宿主侧继续查（这时才需要改队列/闸门）。
-2. **客户端侧**：控制台执行 `localStorage['dsh-voice-mode.record']='meta'` 后复现，看 fixture 记录：
+2. **客户端侧**：控制台执行 `localStorage['dsh-hotline.record']='meta'` 后复现，看 fixture 记录：
    - 出现尾句的 `tts-sentence` 标记 = 该句**真实起播**过 → 根因转向 AudioContext 输出/设备被占用/音量；
    - 出现 `tts-drop-sentence` = 帧不完整被整句丢弃 → 查 SSE 丢帧（`chunkId` 与已收块数不符）；
    - 两者都没有 = 帧没到达客户端 → 回到宿主广播/SSE 连接（换标签页/断线重连/多标签抢占）。
@@ -101,5 +101,5 @@
 
 ## 维护
 
-- 诊断开关 `DSHVM_TTS_DEBUG=1` 是**零行为影响**的（只加日志），接线在宿主的队列订阅与 idle 回调处（每句帧 + idle 各一行），用于后续同类「某句没播」问题的第一现场取证。
+- 诊断开关 `HOTLINE_TTS_DEBUG=1` 是**零行为影响**的（只加日志），接线在宿主的队列订阅与 idle 回调处（每句帧 + idle 各一行），用于后续同类「某句没播」问题的第一现场取证。
 - 根因确定并修复后，把本文件改写为「复盘 + 回归测试位置」，并删除已排除项表。

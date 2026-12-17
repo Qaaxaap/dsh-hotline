@@ -29,14 +29,14 @@ async function main() {
   // 进入语音模式
   await page.keyboard.press('Control+Shift+V')
   await page.waitForTimeout(800)
-  const st = await page.evaluate(async () => (await (await fetch('/voice-mode')).json()).active)
+  const st = await page.evaluate(async () => (await (await fetch('/hotline')).json()).active)
   console.log('host active:', st)
 
   // 页面内 SSE 收集器
   await page.evaluate(() => {
     const w = window
     w.__vframes = []
-    const es = new EventSource('/voice-mode/stream')
+    const es = new EventSource('/hotline/stream')
     w.__ves = es
     es.addEventListener('audio', (e) => w.__vframes.push(JSON.parse(e.data)))
   })
@@ -80,15 +80,15 @@ async function main() {
   }
   const fn = await page.evaluate(() => window.__vframes.length)
   console.log('最终 audio 帧数:', fn)
-  const st2 = await page.evaluate(async () => (await (await fetch('/voice-mode')).json()).active)
+  const st2 = await page.evaluate(async () => (await (await fetch('/hotline')).json()).active)
   console.log('最终 active:', st2)
   await page.evaluate(() => window.__ves?.close())
   // 卫生：探针结束退出语音模式（防遗留 active 占用全局单活）。
   await page.evaluate(async () => {
     try {
-      const st = await (await fetch('/voice-mode')).json()
+      const st = await (await fetch('/hotline')).json()
       if (st.active) {
-        await fetch('/voice-mode/toggle', {
+        await fetch('/hotline/toggle', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ sessionId: st.active, on: false }),

@@ -17,10 +17,10 @@ Hotline（仓库 `dsh-hotline`）直接派生自 [qishuilalala/dsh-voice-mode](h
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）——本地语音识别、VAD 与本地语音合成推理。
 - [msedge-tts](https://github.com/Migushthe2nd/MsEdgeTTS)（MIT）——Edge 在线朗读客户端。
 - DeepSeek Harness（DSH）——本插件的宿主与集成目标。
-- `@voice-mode/core`（MIT）等随包内联的第三方包——完整列表与许可全文见 [THIRD_PARTY_NOTICES.md](plugin/dsh-voice-mode/THIRD_PARTY_NOTICES.md)。
+- `@voice-mode/core`（MIT）等随包内联的第三方包——完整列表与许可全文见 [THIRD_PARTY_NOTICES.md](plugin/dsh-hotline/THIRD_PARTY_NOTICES.md)。
 
 ## 许可与版权
 
 - 项目整体按 [MIT License](LICENSE) 发布。`LICENSE` 保持上游原文，未作改写。
 - 上游、更早上游与本 fork 的版权及派生归属见 [NOTICE](NOTICE)。
-- 第三方包的许可全文见 [THIRD_PARTY_NOTICES.md](plugin/dsh-voice-mode/THIRD_PARTY_NOTICES.md)；运行时按需下载的语音模型遵循其各自上游许可。
+- 第三方包的许可全文见 [THIRD_PARTY_NOTICES.md](plugin/dsh-hotline/THIRD_PARTY_NOTICES.md)；运行时按需下载的语音模型遵循其各自上游许可。

@@ -13,7 +13,7 @@
 
 ## 验收维度
 
-- **安装**（curl /voice-mode/config 字段全 non-null）
+- **安装**（curl /hotline/config 字段全 non-null）
 - **配置面板**（中文标签 + 即时生效 / 下次重建）
 - **识别**（唤醒词）
 - **字幕**（4 档字号 + 3 档宽度）

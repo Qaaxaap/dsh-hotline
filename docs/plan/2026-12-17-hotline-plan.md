@@ -1,6 +1,10 @@
 # Hotline 改造实施计划：DeepSeek 云端语音 + 本地小 KWS
 
-日期：2026-12-17。基线：`dsh-voice-mode` v0.7.55 的独立 fork。仓库当前仍处于上游基线，本文只定义计划，**不是已实现功能的说明**；实施前先与 [fork 基建审计](2026-12-17-fork-infrastructure.md) 对齐身份和发布边界。
+> 状态：前期子 agent 草稿。需求以 [Hotline 需求规格](2026-12-17-hotline-requirements.md) 为准；本文件中与新规格冲突的决定（例如“不做多 Agent 订阅广播/MCP server”）已作废，保留作历史设计参考。
+>
+> 实施状态（2026-12-17）：项目身份与路径改名已完成（包名与目录 `dsh-hotline`、row id/host name `hotline`、HTTP 前缀 `/hotline`、设置 `hotline.settings.json`、模型缓存 `~/.cache/dsh-hotline/models`）；语音功能改造与兼容矩阵收窄尚未实施。
+
+日期：2026-12-17。上游基线：`dsh-voice-mode` v0.7.55 的独立 fork。项目身份与路径已改为 `dsh-hotline`（见[需求规格](2026-12-17-hotline-requirements.md)第 2 节）；语音功能改造尚未开始，本文只定义计划，**不是已实现功能的说明**。实施前先与 [fork 基建审计](2026-12-17-fork-infrastructure.md) 对齐发布边界。
 
 ## 1. 目标、范围与完成标准
 
@@ -26,7 +30,7 @@
 
 ## 2. 证据基线（现状，尚未实现）
 
-下文路径均相对当前基线 `plugin/dsh-voice-mode/`；改名方案见 3.7。
+下文路径均相对当前基线 `plugin/dsh-hotline/`；改名方案见 3.7。
 
 ### 2.1 插件现状
 
@@ -36,7 +40,7 @@
 | ASR | 宿主侧流式 ASR：zipformer2 流式模型（`MODEL_REPO`）、Silero VAD（`VAD_REPO`）和可选 SenseVoice 定稿模型（`SENSE_REPO`）。客户端把 16 kHz f32 PCM 上传 `/asr`，宿主返回 partial/`endpoint`/`isSpeech`；客户端依赖 partial 做字幕和唤醒词判断。 | `src/asr-host.ts` 的 `createAsrRuntime`、`handleAsrRequest`、`AsrRuntimeOptions`、`MODEL_REPO`、`VAD_REPO`、`SENSE_REPO`；`src/asr.ts` 的 `createAsrEngine`、`AsrEngine`、`AsrState` |
 | 唤醒词 | 客户端用 `matchWakeWord(partial, wakeWord)` 在流式 partial 文本上匹配；`wakeWord` 为空或 `mode` 不是 `toggle` 时不启用；最终文本用 `stripWakePrefix` 裁掉词头。没有专用 KWS 模型。 | `src/wakeword.ts` 的 `matchWakeWord`、`stripWakePrefix`、`normalizeWake`；`src/asr.ts` 的 `wakeEnabled`、`wakeConsumed` 和唤醒分支 |
 | 朗读 | `TtsEngine` 返回整句 `Buffer` 与 MIME；`TtsQueue` 按句合成、经 SSE `audio` 帧发给客户端；已有引擎包括 Edge、本地 VITS/Kokoro、OpenAI 兼容和 MiMo。默认 `ttsEngine` 是 `edge`。 | `src/tts-queue.ts` 的 `TtsEngine`、`TtsQueue`、`TtsChunkFrame`；`src/index.ts` 的 `makeEngine`、`llm/stream` tap、SSE `broadcast('audio', ...)`；`src/client.tsx` 的 SSE `audio` 监听 |
-| 设置与持久化 | 默认 `ttsEngine: 'edge'`、`senseVoice: true`、`wakeWord: ''`；设置保存在 `$DSH_HOME/voice-mode.settings.json`（`SETTINGS_FILE_NAME`），命名空间为 `voice-mode`；模型缓存默认在 `~/.cache/dsh-voice-mode/models`。 | `src/index.ts` 的 `VOICE_SETTINGS_DEFAULTS`、`SETTINGS_KEYS`、`NS_VOICE_MODE`；`src/settings-store.ts` 的 `SETTINGS_FILE_NAME`、`settingsFilePath`；`src/models.ts` 的 `ensureModelFile` 模型缓存常量 |
+| 设置与持久化 | 默认 `ttsEngine: 'edge'`、`senseVoice: true`、`wakeWord: ''`；当前身份下设置保存在 `$DSH_HOME/hotline.settings.json`（`SETTINGS_FILE_NAME`），命名空间为 `hotline`；模型缓存默认在 `~/.cache/dsh-hotline/models`。 | `src/index.ts` 的 `VOICE_SETTINGS_DEFAULTS`、`SETTINGS_KEYS`、`NS_HOTLINE`；`src/settings-store.ts` 的 `SETTINGS_FILE_NAME`、`settingsFilePath`；`src/models.ts` 的 `ensureModelFile` 模型缓存常量 |
 | 浏览器失焦 | 当前客户端在 `document.hidden` 时明确停止采集：`onVisibility` 分支调用 `engine.flushAndStop(3000)`、设置 `pausedForHiddenRef`、取消 auto-send；页面重新可见时才恢复。`window.blur` 只取消 `hold` 模式的 Ctrl 收音。可见页面失去键盘焦点但不隐藏时，代码本身没有立刻停麦。 | `src/client.tsx` 的 `onVisibility`、`onVisibilityChange`、`onBlur`、`pausedForHiddenRef`、`hiddenFlushRef` |
 | 主动焦点上报 | 客户端一般在会话挂载或页面可见时上报 `/focus`；SSE 重连时仅在页面可见时补报。隐藏页面可能不会重新上报可见会话。 | `src/client.tsx` 中 `setFocusedSession` / `postFocus` 的调用、`visibilitychange` 分支；`src/index.ts` 的 `/focus` 处理 |
 | 宿主依赖 | 目前 `inject` 只有 `webServer`、`settings`、`sessions`；尚未使用 DSH 的语音服务。 | `src/index.ts` 的 `inject` 导出；当前 `package.json` 的依赖与运行时外部包 |
@@ -56,10 +60,10 @@
 
 ### 2.3 构建、兼容与身份约束
 
-- 构建入口是 `plugin/dsh-voice-mode/build.mjs`：esbuild 生成 host `lib/index.js` 的 `apply`、client `lib/client.js` 和类型；client 的模块加载 id 来自 `PKG_ID = 'dsh-voice-mode'`，host 类型声明中的 `name` 为 `voice-mode`。
-- `cordis.patch.yml` 的 row id 是 `voice-mode`，name 是 `dsh-voice-mode`；根与插件 `package.json` 的名字、版本和仓库元数据必须同步，仓库的 `scripts/check-root-manifest.mjs` 会检查。
+- 构建入口是 `plugin/dsh-hotline/build.mjs`：esbuild 生成 host `lib/index.js` 的 `apply`、client `lib/client.js` 和类型；client 的模块加载 id 来自 `PKG_ID = 'dsh-hotline'`，host 类型声明中的 `name` 为 `hotline`。
+- `cordis.patch.yml` 的 row id 是 `hotline`，name 是 `dsh-hotline`；根与插件 `package.json` 的名字、版本和仓库元数据必须同步，仓库的 `scripts/check-root-manifest.mjs` 会检查。
 - 当前兼容声明覆盖 `dsh 0.1.1-rc.2` 到 `0.3.0-rc.3` 的宽矩阵，并依赖许多旧版本兼容分支；接入 DSH 语音服务后，这个声明不能默认继续成立。建议 Hotline 只在当前实际验证的 DSH 版本（本机 0.3.0-rc.2，或后续明确复验的 0.3.x）上承诺，并在 Phase 1 同步收窄 `engines.dsh`、CI 矩阵和相关文档。
-- 发布 workflow（`.github/workflows/release.yml`）仍会执行 npm `dsh-voice-mode` 的发布检查和 GitHub Release；fork 上推送 `v*` tag 或手动触发有误发布风险。该风险与完整改名影响清单见 [fork 基建审计](2026-12-17-fork-infrastructure.md)，本计划在 Phase 0/1 继续将其列为阻塞项。
+- 发布 workflow（`.github/workflows/release.yml`）的包名、工作目录和 Release 标题已改为 `dsh-hotline`，并加入仓库与包名守卫；但推 `v*` tag 或手动触发仍会尝试发布 `dsh-hotline`，npm 发布尚未处理。该风险与完整改名记录见 [fork 基建审计](2026-12-17-fork-infrastructure.md)，本计划在 Phase 0/1 继续将其列为阻塞项。
 
 ## 3. 目标架构与设计决定
 
@@ -83,7 +87,7 @@
 
 - ASR：`POST {base}/v1/tools/asr`，multipart 的 `file` 字段，规范 16 kHz 单声道 PCM16 WAV；账号/API key 的基地址和鉴权规则必须与 DSH 的部署配置一致。
 - TTS：`POST {base}/v1/tools/tts`，JSON `text`、`voice_id`（`stella`/`tide`）、`format: 'pcm'`、`filter_markdown: false`；读取 24 kHz PCM16 字节流。
-- 凭据：优先复用 DSH 的 `ctx.deepseekAuth`（需注入并按其候选用法取请求头）；拿不到时只从显式环境变量引用（例如 `DEEPSEEK_API_KEY`）读取。不得把 key 存进 `voice-mode.settings.json`（改名后 `hotline.settings.json`），不得写日志或提交仓库。
+- 凭据：优先复用 DSH 的 `ctx.deepseekAuth`（需注入并按其候选用法取请求头）；拿不到时只从显式环境变量引用（例如 `DEEPSEEK_API_KEY`）读取。不得把 key 存进 `hotline.settings.json`（旧文件 `voice-mode.settings.json` 不读取、不迁移），不得写日志或提交仓库。
 - 代价：要自己维护 endpoint、账号/API key 顺序、401 失效、限额/限流/超时分类和计费幂等；仅用 API key 的直连无法复现账号登录的凭据选择。**现阶段不把直连作为默认路径，也不为了它引入新的设置项**；先保留接口位置，等主方案验证后再决定是否落地。
 
 ### 3.3 ASR 管线：KWS 唤醒 + 整段云端识别
@@ -136,9 +140,9 @@
 
 完整清单见 [fork 基建审计](2026-12-17-fork-infrastructure.md)；以下是 Hotline 代码阶段的整合要求，建议在语音行为改造前完成或在同一批迁移中定稿：
 
-- 身份映射建议：仓库/根包/插件包 `dsh-hotline`；插件目录建议 `plugin/dsh-hotline`；Cordis row id 建议 `hotline`；host 导出 `name` 与客户端 build `PKG_ID` 同步；`BASE_PATH` 建议 `/hotline`；设置命名空间/文件建议 `hotline` / `hotline.settings.json`；模型缓存 `~/.cache/dsh-hotline/models`（Windows `%LOCALAPPDATA%\dsh-hotline\models`）；localStorage 前缀、fixture schema、日志捕获和测试路径一起更换。
-- 不能只改显示名：`cordis.patch.yml`（含 `voice-mode`）、根与插件 `package.json`（含 `main`/`types`/`exports`/`icon`/`files`/`repository.directory`）、`build.mjs` 的 `PKG_ID` 和 `INDEX_DTS`、`src/index.ts` 的 `name`/`BASE_PATH`/`NS_VOICE_MODE`、`src/settings-store.ts`、`src/settings-form.tsx`、`src/client.tsx`、`src/fixture-recorder.ts`（含 `fixtureRecorder`）、所有测试/脚本/CI/workflow/文档路径与 `THIRD_PARTY_NOTICES` 都含旧字符串。`scripts/check-root-manifest.mjs`、`check-lib-drift`、`check-doc-anchors`、`verify-install.sh`、`full-e2e.sh`、`smoke-runtime.sh`、`prefetch`/bench 脚本是高风险检查点。
-- 旧状态处理：`voice-mode.settings.json`（可能含用户以前配置的网站在线 TTS key，绝不能提交或打印）、旧 `settings.yaml` 的 `voice-mode` 段、模型缓存和 localStorage 键。推荐方案是一次性清理切换，Hotline 不读取上游旧设置；若需要保留非密钥偏好，提供明确的手动迁移步骤，不静默丢失。是否保留兼容别名由身份阶段负责人拍板。
+- 身份映射建议：仓库/根包/插件包 `dsh-hotline`；插件目录建议 `plugin/dsh-hotline`；Cordis row id 为 `hotline`；host 导出 `name` 为 `hotline`；客户端 build `PKG_ID` 为 `dsh-hotline`；`BASE_PATH` 建议 `/hotline`；设置命名空间/文件建议 `hotline` / `hotline.settings.json`；模型缓存 `~/.cache/dsh-hotline/models`（Windows `%LOCALAPPDATA%\dsh-hotline\models`）；localStorage 前缀、fixture schema、日志捕获和测试路径一起更换。
+- 不能只改显示名：`cordis.patch.yml`（含 `voice-mode`）、根与插件 `package.json`（含 `main`/`types`/`exports`/`icon`/`files`/`repository.directory`）、`build.mjs` 的 `PKG_ID` 和 `INDEX_DTS`、`src/index.ts` 的 `name`/`BASE_PATH`/`NS_VOICE_MODE`（现为 `NS_HOTLINE`）、`src/settings-store.ts`、`src/settings-form.tsx`、`src/client.tsx`、`src/fixture-recorder.ts`（含 `fixtureRecorder`）、所有测试/脚本/CI/workflow/文档路径与 `THIRD_PARTY_NOTICES` 都含旧字符串。`scripts/check-root-manifest.mjs`、`check-lib-drift`、`check-doc-anchors`、`verify-install.sh`、`full-e2e.sh`、`smoke-runtime.sh`、`prefetch`/bench 脚本是高风险检查点。
+- 旧状态处理：旧 `dsh-voice-mode` 设置不迁移。`voice-mode.settings.json`（可能含用户以前配置的网站在线 TTS key，绝不能提交或打印）、旧 `settings.yaml` 的 `voice-mode` 段、旧模型缓存和旧 localStorage 键都不读取、不删除；改名后首次启动使用默认配置。
 - 并存：上游 `dsh-voice-mode` 与 Hotline 如果使用同一 row id/base path/设置命名空间，不能同时启用。安装 Hotline 前应卸载或禁用上游，避免双麦/双行冲突；如果要做并存模式，必须先完成全链路改名。
 - 发布安全：在 release workflow 的目标包名、工作目录、仓库守卫改完之前，不推 `v*` tag、不手动触发 release；不要配置或复用上游的 npm Trusted Publisher / `NPM_TOKEN`。CI 中的旧版本矩阵（`verify-dual`、typecheck 矩阵）在收窄 `engines.dsh` 后一起调整；`edge-tts-probe` 等不再需要的 workflow 可停用。保留 `LICENSE`、`NOTICE`、`ACKNOWLEDGMENTS.md` 的上游归属。
 - 建议顺序：先完成底座的安全/身份/CI 迁移，再在 Hotline 身份下实现语音改造；新设置键（如 `asrBackend`、`kws` 相关字段、`backgroundListening`）与改名一次定稿，避免第二次配置迁移。
@@ -149,8 +153,8 @@
 
 ### Phase 0：基线与安全边界
 
-- 动作：确认 DSH Web profile 已启用官方 voice-input/read-aloud bundle 并有 DeepSeek 账号或 API key；只在本地记录，不输出密钥。备份/保护现有的 `voice-mode.settings.json`；冻结上游基线；确认 release workflow 不会被触发（不推 `v*` tag，不手动 dispatch）。
-- 验收：当前 `plugin/dsh-voice-mode` 的基线测试、构建、类型检查结果已记录；没有新增敏感文件；没有触发任何 npm/GitHub Release 动作。
+- 动作：确认 DSH Web profile 已启用官方 voice-input/read-aloud bundle 并有 DeepSeek 账号或 API key；只在本地记录，不输出密钥。备份/保护现有的 `voice-mode.settings.json`（旧设置不迁移）；冻结上游基线；确认 release workflow 不会被触发（不推 `v*` tag，不手动 dispatch）。
+- 验收：当前 `plugin/dsh-hotline` 的基线测试、构建、类型检查结果已记录；没有新增敏感文件；没有触发任何 npm/GitHub Release 动作。
 
 ### Phase 1：身份、构建、CI 与发布安全
 
@@ -225,6 +229,6 @@
 
 ## 7. 核心证据索引
 
-- Hotline 基线：`plugin/dsh-voice-mode/src/index.ts`（`inject`、`BASE_PATH`、`activeVoiceSession`、`/toggle`、`/focus`、`/asr`、`/stream`、`llm/stream`、`TtsQueue`）；`src/asr-host.ts`（`createAsrRuntime`、`handleAsrRequest`、`MODEL_REPO`、`VAD_REPO`、`SENSE_REPO`）；`src/asr.ts`（`createAsrEngine`、`AsrState`、`AsrEngine`）；`src/wakeword.ts`（`matchWakeWord`、`stripWakePrefix`）；`src/tts-queue.ts`（`TtsEngine`、`TtsQueue`、`TtsChunkFrame`）；`src/client.tsx`（`onVisibility`、`onVisibilityChange`、`onBlur`、`pausedForHiddenRef`、`createVoiceBus`、`setFocusedSession`）；`src/settings-store.ts`（`SETTINGS_FILE_NAME`、`settingsFilePath`）；`build.mjs`（`PKG_ID`、`INDEX_DTS`）；`cordis.patch.yml`（row id `voice-mode`）。
+- Hotline 基线：`plugin/dsh-hotline/src/index.ts`（`inject`、`BASE_PATH`、`activeVoiceSession`、`/toggle`、`/focus`、`/asr`、`/stream`、`llm/stream`、`TtsQueue`）；`src/asr-host.ts`（`createAsrRuntime`、`handleAsrRequest`、`MODEL_REPO`、`VAD_REPO`、`SENSE_REPO`）；`src/asr.ts`（`createAsrEngine`、`AsrState`、`AsrEngine`）；`src/wakeword.ts`（`matchWakeWord`、`stripWakePrefix`）；`src/tts-queue.ts`（`TtsEngine`、`TtsQueue`、`TtsChunkFrame`）；`src/client.tsx`（`onVisibility`、`onVisibilityChange`、`onBlur`、`pausedForHiddenRef`、`createVoiceBus`、`setFocusedSession`）；`src/settings-store.ts`（`SETTINGS_FILE_NAME`、`settingsFilePath`）；`build.mjs`（`PKG_ID`、`INDEX_DTS`）；`cordis.patch.yml`（row id `hotline`）。
 - DSH 服务：`@deepseek-ai/dsh-experimental-speech-to-text`（`SpeechToText.resolve`、`transcribe`、`snapshot`）；`@deepseek-ai/dsh-speech-to-text-deepseek`（Provider `deepseek-asr`、`/v1/tools/asr`、WAV/时长/费用限制、`deepseekAuth`）；`@deepseek-ai/dsh-text-to-speech`（`TextToSpeech.resolve`、`synthesize`、`snapshot`）；`@deepseek-ai/dsh-text-to-speech-deepseek`（Provider `deepseek-tts`、`/v1/tools/tts`、`stella`/`tide`、24 kHz PCM、5000 字符、计费）；`@deepseek-ai/dsh-deepseek-auth`（`ctx.deepseekAuth`、账号/API key 选择）。以上为安装版本的源码符号，不含任何密钥。
-- 身份/发布：`docs/plan/2026-12-17-fork-infrastructure.md`；`.github/workflows/release.yml`（当前仍发布 `dsh-voice-mode`）；`.github/workflows/ci.yml`；`scripts/check-root-manifest.mjs`；`scripts/check-doc-anchors.mjs`；`scripts/check-lib-drift.mjs`；`scripts/verify-install.sh`。
+- 身份/发布：`docs/plan/2026-12-17-fork-infrastructure.md`、`docs/plan/2026-12-17-hotline-requirements.md`；`.github/workflows/release.yml`（发布目标已改为 `dsh-hotline`，npm 发布尚未处理）；`.github/workflows/ci.yml`；`scripts/check-root-manifest.mjs`；`scripts/check-doc-anchors.mjs`；`scripts/check-lib-drift.mjs`；`scripts/verify-install.sh`。

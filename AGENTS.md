@@ -2,14 +2,14 @@
 
 Hotline 为 DeepSeek Harness（DSH）的当前会话提供语音入口：review 代码时，用语音追问写这段代码的会话，并听它回答。仓库是 [qishuilalala/dsh-voice-mode](https://github.com/qishuilalala/dsh-voice-mode) v0.7.55 的 MIT fork。当前代码仍处于上游基线，改造尚未开始。
 
-本文件（AGENTS.md）是项目级协作说明，供维护者和贡献者使用，也写给在本仓库工作的 coding agent。文件随仓库提交，不要加入 `.gitignore`。开发与提交流程见 [CONTRIBUTING.md](CONTRIBUTING.md)，当前基线架构见 [CONTEXT.md](CONTEXT.md)，Hotline 的目标架构和实施阶段见[改造计划](docs/plan/2026-12-17-hotline-plan.md)。
+本文件（AGENTS.md）是项目级协作说明，供维护者和贡献者使用，也写给在本仓库工作的 coding agent。文件随仓库提交，不要加入 `.gitignore`。开发与提交流程见 [CONTRIBUTING.md](CONTRIBUTING.md)，当前基线架构见 [CONTEXT.md](CONTEXT.md)，Hotline 的目标架构和实施阶段见[改造计划](docs/plan/2026-12-17-hotline-plan.md)，用户确认的需求见[需求规格](docs/plan/2026-12-17-hotline-requirements.md)。
 
 ## 当前状态
 
-- 基线是 `dsh-voice-mode` v0.7.55。包名、插件目录 `plugin/dsh-voice-mode/`、Cordis row id `voice-mode`、HTTP 前缀 `/voice-mode`、设置文件 `voice-mode.settings.json` 和模型缓存仍沿用上游标识。
+- 基线是上游 `dsh-voice-mode` v0.7.55。项目身份与路径已改为 `dsh-hotline`：根与插件包名 `dsh-hotline`，插件目录 `plugin/dsh-hotline/`，Cordis row id 与 host 导出 `name` 为 `hotline`，客户端构建 id 为 `dsh-hotline`，HTTP 前缀 `/hotline`，设置命名空间与文件为 `hotline` / `hotline.settings.json`，模型缓存在 `~/.cache/dsh-hotline/models`（Windows `%LOCALAPPDATA%\dsh-hotline\models`）。
 - 当前识别是本地的流式 ASR（zipformer2，可选 SenseVoice）。朗读默认使用 Edge 在线服务，唤醒词靠识别出的文本匹配。
 - 计划中的 DeepSeek 云端语音、本地 KWS、后台监听和连续追问都没有实现。根 [README.md](README.md) 区分“当前基线支持什么”和“改造后的目标”。修改文档时保留这个区分。
-- 是否全量改名、旧设置与缓存如何处理、支持哪些 DSH 版本，这些都尚未确定。唤醒词、KWS 模型和连续追问窗口同样待定。相关讨论见[改造计划](docs/plan/2026-12-17-hotline-plan.md)和[基建审计](docs/plan/2026-12-17-fork-infrastructure.md)。
+- 旧 `dsh-voice-mode` 设置不迁移：改名后首次启动使用默认配置，旧设置文件不读取也不删除。DSH 支持范围是否收窄另行确认；唤醒词、KWS 模型和连续追问窗口同样待定。相关讨论见[改造计划](docs/plan/2026-12-17-hotline-plan.md)和[基建审计](docs/plan/2026-12-17-fork-infrastructure.md)。
 
 ## 先读这些
 
@@ -18,12 +18,12 @@ Hotline 为 DeepSeek Harness（DSH）的当前会话提供语音入口：review 
 - [Hotline 改造计划](docs/plan/2026-12-17-hotline-plan.md)：证据基线、目标架构、阶段和未决问题。
 - [Fork 基建审计](docs/plan/2026-12-17-fork-infrastructure.md)：改名影响面与发布风险。
 - [CONTEXT.md](CONTEXT.md)：上游基线的架构、不变量和设置语义，描述的是现有本地语音链路。
-- [plugin/dsh-voice-mode/README.md](plugin/dsh-voice-mode/README.md) 与 [README.en.md](plugin/dsh-voice-mode/README.en.md)：当前基线面向使用者的说明，目前仍是上游文档。
+- [plugin/dsh-hotline/README.md](plugin/dsh-hotline/README.md) 与 [README.en.md](plugin/dsh-hotline/README.en.md)：当前基线面向使用者的说明，基于上游文档并已同步 Hotline 身份与路径。
 
 ## 仓库结构
 
-- `plugin/dsh-voice-mode/`：插件本体。宿主入口是 [src/index.ts](plugin/dsh-voice-mode/src/index.ts)，浏览器客户端是 [src/client.tsx](plugin/dsh-voice-mode/src/client.tsx)。采集、识别、朗读和设置模块在 `src/`。构建脚本 [build.mjs](plugin/dsh-voice-mode/build.mjs) 生成入库的 `lib/`。测试和检查脚本在 `test/` 与 `scripts/`。
-- [cordis.patch.yml](plugin/dsh-voice-mode/cordis.patch.yml)：DSH 插件行配置。
+- `plugin/dsh-hotline/`：插件本体。宿主入口是 [src/index.ts](plugin/dsh-hotline/src/index.ts)，浏览器客户端是 [src/client.tsx](plugin/dsh-hotline/src/client.tsx)。采集、识别、朗读和设置模块在 `src/`。构建脚本 [build.mjs](plugin/dsh-hotline/build.mjs) 生成入库的 `lib/`。测试和检查脚本在 `test/` 与 `scripts/`。
+- [cordis.patch.yml](plugin/dsh-hotline/cordis.patch.yml)：DSH 插件行配置。
 - `docs/`：上游设计记录、ADR、QA、兼容记录，以及 Hotline 计划。`docs/plan/` 存放当前计划。
 - 根目录：[package.json](package.json)、README、贡献指南、许可证、`test/` 和 `.github/workflows/`。
 - 本地开发基建：[flake.nix](flake.nix) 与 [flake.lock](flake.lock) 提供 Nix devShell，[.envrc](.envrc) 供 direnv 加载，[justfile](justfile) 定义常用任务，[.githooks/](.githooks/) 存放 Git 钩子。
@@ -67,9 +67,9 @@ just check
 
 - 请以长远的可维护性为准，不要为了某一个小功能/MVP就打补丁式写作。从根源解决问题才是目标，而不是最小化改动。
 - 一个 PR 解决一个具体问题。开始前读相关源码和文档。公共接口、设置默认值、语音供应商和模型选择的改动，先与维护者确认方案。包身份、依赖和发布流程的改动也按这个流程处理。
-- 当前标识仍是上游的 `dsh-voice-mode` / `voice-mode`。改名会同时影响包名、插件目录、Cordis id、HTTP 前缀、设置文件、缓存、测试、CI 和文档。不要只改显示名，也不要先改一部分。范围确定后一次改完整条链路。
+- 项目身份已统一为 `dsh-hotline` / `hotline`：包名、插件目录、Cordis row id 与 host 导出 name、客户端构建 id、HTTP 前缀、设置文件、模型缓存、localStorage、fixture schema、测试、CI 和文档使用同一映射。不要只改显示名，也不要先改一部分；新增标识沿用这套映射。
 - 不要增加默认安装负担：新的默认路径不引入大体积模型、重依赖或隐藏下载。新增依赖要说明必要性、许可、体积和下载源。本地 KWS 模型选型要核对许可、来源、大小和 SHA-256。
-- 用户可见文案只通过 [strings.ts](plugin/dsh-voice-mode/src/strings.ts) 词典和现有 i18n 入口维护。host 只发送稳定错误码，由客户端映射文案。日志使用英文。不要新增中文字面量绕过词典，测试会检查这一点。
+- 用户可见文案只通过 [strings.ts](plugin/dsh-hotline/src/strings.ts) 词典和现有 i18n 入口维护。host 只发送稳定错误码，由客户端映射文案。日志使用英文。不要新增中文字面量绕过词典，测试会检查这一点。
 - 不记录、打印或提交 API key、录音、转写文本、个人会话和其他敏感信息。涉及付费请求时，不自动重试已提交的请求。不要把可能重复计费的行为放在后台重试里。
 - 不绕过或放宽已有检查，也不把历史基线当成可以新增债务的空间。不要用 `--no-verify` 跳过 Git 钩子；确需跳过时在 PR 中说明原因。无法执行的验证和未覆盖的平台要写清楚。
 - 临时脚本、下载、录音和调查草稿放在 `.gitignore` 覆盖的目录。不要放进仓库根目录，也不要提交。
@@ -78,9 +78,9 @@ just check
 ## 兼容、发布与归属
 
 - 当前兼容声明沿用上游的宽区间：`dsh 0.1.1-rc.2` 至 `0.3.0-rc.3` 已验证，`engines.dsh` 上界到 `0.4.0` 之前。接入 DSH 语音服务会改变这个范围。收窄时同步更新 `engines.dsh`、CI 矩阵和文档。不要删减兼容证据来让检查变绿。
-- [.github/workflows/release.yml](.github/workflows/release.yml) 仍会发布 npm 上的 `dsh-voice-mode`。在发布目标、工作目录、包名和仓库守卫完成前，不推送 `v*` tag，也不手动触发 release。不要复用上游的 npm 令牌或 Trusted Publisher。
+- [.github/workflows/release.yml](.github/workflows/release.yml) 的发布目标、工作目录与 Release 标题已改为 `dsh-hotline`。npm 发布尚未处理；在发布目标、包名和仓库守卫确认前，不推送 `v*` tag，也不手动触发 release。不要复用上游的 npm 令牌或 Trusted Publisher。
 - 正式发布前按 CONTRIBUTING 的流程校验构建标签、版本、CHANGELOG、发布声明和安装形态。
-- `LICENSE` 保留上游 MIT 原文，不改写。上游和本 fork 的版权、派生关系与第三方许可记录在 [NOTICE](NOTICE)、[ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md) 和 [THIRD_PARTY_NOTICES.md](plugin/dsh-voice-mode/THIRD_PARTY_NOTICES.md)。不要删除上游归属。
+- `LICENSE` 保留上游 MIT 原文，不改写。上游和本 fork 的版权、派生关系与第三方许可记录在 [NOTICE](NOTICE)、[ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md) 和 [THIRD_PARTY_NOTICES.md](plugin/dsh-hotline/THIRD_PARTY_NOTICES.md)。不要删除上游归属。
 
 ## 文档
 

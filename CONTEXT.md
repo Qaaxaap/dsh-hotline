@@ -1,4 +1,4 @@
-# dsh-voice-mode —— 开发者上下文（当前状态，重写式维护，勿追加流水账）
+# dsh-hotline —— 开发者上下文（当前状态，重写式维护，勿追加流水账）
 
 > **身份与优先级**：本文件是现行开发者上下文；[docs/CONTEXT.md](docs/CONTEXT.md) 是跨文档索引与历史基线。两者冲突以本文件为准，任务与发布状态以 [STATE](docs/rules/STATE.md) 为准。
 
@@ -45,7 +45,7 @@ DSH 语音双工插件：进入语音模式 → 流式识别入草稿 → 静音
   detect 通道 `detectInFlight` 串行化，ADR-0003 必要性实证）；耳机用户语音 crest 9.5dB < 残差 12.8dB
   （ADR-0001 物理边界形态实证）。详见 docs/findings/2026-09-14-fixture-verdict.md。
 - 本地 TTS 模型：就绪以「模型文件已下载」为准（跨引擎持久，非子进程 init）；`/models/download` 触发下载、`/models/clean` 删除本地；int8/fp32 分目录缓存、切换不重下。
-- **宿主兼容 0.1.1-rc.2 → 0.3.0-rc.3**（按已测版本记录验证，未测版本不保证，engines.dsh=`>=0.1.1-rc.2 <0.4.0-0` 带上界——dsh 0.2.1-alpha.4 起 next/alpha 通道 engines.dsh 单独硬校验，不满足即拒绝加载，上界封 0.3.0 防未验证大版本被放行；0.1.7+ 走设置双路径 shim：客户端无 `settingsScope`（**不得列入 client inject**，用 `ctx.get` 可选查找）、官方存储拒写本插件条目 → 用户设置落 `$DSH_HOME/voice-mode.settings.json`（`src/settings-store.ts`，端点 `/voice-mode/settings`）；设置卡片槽位 ≤0.1.5=`settings.plugin.item`、≥0.1.6-alpha=`plugins.bundle.config`（两个都注册）；设置弹窗入口三次迁移：≤0.2.0 侧栏/More 菜单 → 0.2.1-alpha.4/5 起侧栏底部「Account menu」弹出层 → 0.2.1-rc.3 起该按钮只剩 aria-label（英文 `Account menu`、中文 `账号菜单`）、且侧栏「More」菜单改为插件市场入口不再通向设置（冒烟脚本 openSettings 按 aria-label 查找并轮询关登录门，见 compat-contract §22）；host 勿直接访问 `ctx.profileContext`（旧宿主抛错）；见 compat-contract §12/§13）：9 个 `dsh.client.inject` 锚点取交集；升级 dsh 前先 `npm run check:anchors` 预检、`npm run check:engines` 校验准入声明与矩阵自洽，回归用 `npm run verify:dual`（默认 11 版锚点/双 typecheck + 10 核心隔离冒烟；--full 保留 34 版/31 核心历史集，核心用 `scripts/ensure-core.sh <版本>` 备于 /tmp/dshcore）；RPC 端点 schema 实证表见 docs/compat-contract.md §8（逐端点：session/list 用 `args._request`；session/create|prompt|cancel 用 `args.request`；settings/describe、llm/listProviders 不嵌字段；所有 /api/* 强制 args 信封）；2026-09-18 alpha 复核见 §9；0.1.7-rc.2/0.2.0-rc.x 复核见 §12；0.2.1-alpha.5/rc.2 复核见 §19；0.2.1-rc.3 复核见 §22；0.2.1-rc.4/0.2.2-alpha.2 复核见 §23；0.2.2-alpha.3 复核见 §25、0.2.2-rc.1 复核见 §26、0.2.2-rc.2 复核见 §27、0.2.2-rc.3 复核见 §28、0.2.2-rc.4 复核见 §29、0.2.2-rc.5 复核见 §30、0.2.3-alpha.2 复核见 §32、0.2.3-alpha.3 复核见 §34、0.3.0-rc.3 复核见 §39（0.3.0-rc.2 见 §38、0.3.0-rc.1 见 §37；0.3.0 线桌面 profile 的内置实验性语音输入以 priority 0 占用 `conversation.input.activity` single 槽，本插件自 0.7.54 起逐槽位隔离注册失败并以 `priority: -10` 遮蔽内置控件，Issue #83）（0.3.x 宿主需 Node 24+）（rc.2/rc.3/rc.4 L3 客户端全绿；alpha.3/rc.1 的客户端环境阻塞待补跑；矩阵历次随版本演进：0.7.36 定 9 版、0.7.39 仍为同矩阵产品修复、0.7.45 起收编 0.2.3-alpha.2 形成 10 版、0.7.53 扩至 11 版）。
+- **宿主兼容 0.1.1-rc.2 → 0.3.0-rc.3**（按已测版本记录验证，未测版本不保证，engines.dsh=`>=0.1.1-rc.2 <0.4.0-0` 带上界——dsh 0.2.1-alpha.4 起 next/alpha 通道 engines.dsh 单独硬校验，不满足即拒绝加载，上界封 0.3.0 防未验证大版本被放行；0.1.7+ 走设置双路径 shim：客户端无 `settingsScope`（**不得列入 client inject**，用 `ctx.get` 可选查找）、官方存储拒写本插件条目 → 用户设置落 `$DSH_HOME/hotline.settings.json`（`src/settings-store.ts`，端点 `/hotline/settings`）；设置卡片槽位 ≤0.1.5=`settings.plugin.item`、≥0.1.6-alpha=`plugins.bundle.config`（两个都注册）；设置弹窗入口三次迁移：≤0.2.0 侧栏/More 菜单 → 0.2.1-alpha.4/5 起侧栏底部「Account menu」弹出层 → 0.2.1-rc.3 起该按钮只剩 aria-label（英文 `Account menu`、中文 `账号菜单`）、且侧栏「More」菜单改为插件市场入口不再通向设置（冒烟脚本 openSettings 按 aria-label 查找并轮询关登录门，见 compat-contract §22）；host 勿直接访问 `ctx.profileContext`（旧宿主抛错）；见 compat-contract §12/§13）：9 个 `dsh.client.inject` 锚点取交集；升级 dsh 前先 `npm run check:anchors` 预检、`npm run check:engines` 校验准入声明与矩阵自洽，回归用 `npm run verify:dual`（默认 11 版锚点/双 typecheck + 10 核心隔离冒烟；--full 保留 34 版/31 核心历史集，核心用 `scripts/ensure-core.sh <版本>` 备于 /tmp/dshcore）；RPC 端点 schema 实证表见 docs/compat-contract.md §8（逐端点：session/list 用 `args._request`；session/create|prompt|cancel 用 `args.request`；settings/describe、llm/listProviders 不嵌字段；所有 /api/* 强制 args 信封）；2026-09-18 alpha 复核见 §9；0.1.7-rc.2/0.2.0-rc.x 复核见 §12；0.2.1-alpha.5/rc.2 复核见 §19；0.2.1-rc.3 复核见 §22；0.2.1-rc.4/0.2.2-alpha.2 复核见 §23；0.2.2-alpha.3 复核见 §25、0.2.2-rc.1 复核见 §26、0.2.2-rc.2 复核见 §27、0.2.2-rc.3 复核见 §28、0.2.2-rc.4 复核见 §29、0.2.2-rc.5 复核见 §30、0.2.3-alpha.2 复核见 §32、0.2.3-alpha.3 复核见 §34、0.3.0-rc.3 复核见 §39（0.3.0-rc.2 见 §38、0.3.0-rc.1 见 §37；0.3.0 线桌面 profile 的内置实验性语音输入以 priority 0 占用 `conversation.input.activity` single 槽，本插件自 0.7.54 起逐槽位隔离注册失败并以 `priority: -10` 遮蔽内置控件，Issue #83）（0.3.x 宿主需 Node 24+）（rc.2/rc.3/rc.4 L3 客户端全绿；alpha.3/rc.1 的客户端环境阻塞待补跑；矩阵历次随版本演进：0.7.36 定 9 版、0.7.39 仍为同矩阵产品修复、0.7.45 起收编 0.2.3-alpha.2 形成 10 版、0.7.53 扩至 11 版）。
 - **国际化（test/strings-coverage 守卫）**：用户可见文案只走词典 `strings.ts`，经 `i18n.ts` 接官方 `ctx.locale`（已测 0.1.1→0.2.0 版本线可用，切换即时生效，组件入口 `useLang()`，无服务回退 `<html lang>`）。host 不发自然语言：错误只发稳定码（`errors.ts` → 客户端 `errorText()`，绝不展示 `error` 原文）；LLM 提示词中/英两版（客户端 /toggle 上报 `lang`，缺省中文）；试听例句按音色语种；音色数据 `voice-catalog.ts` 单一来源、标签 `voice-labels.ts` 按语言生成；日志一律英文；插件名称/描述走 `locale/*.json`+`icon`。UI 文件新增中文字面量会被 AST 红线拦截。
 - **空闲续期口径（B-2，2026-10-23 行为口径）**：空闲退出不是「进语音模式满 N 分钟就退」。① `playing` / `turn=agent-speaking` / `running` 期间**续期**——长朗读、长工具回合不会中途被空闲退出切断（README 承诺）。
   ② 2h 是「距最后一次**真实用户活动**」的**软上限**（只有用户交互刷新基准；朗读/生成只续期、不刷新）——超限强制退出。
@@ -55,7 +55,7 @@ DSH 语音双工插件：进入语音模式 → 流式识别入草稿 → 静音
 
 ## 设置语义
 
-以下是开发时常用的设置语义。完整字段见 `src/index.ts` 的 `VoiceSettingsValue` 与 `createVoiceSettingsSchema`，用户说明见[插件中文说明](plugin/dsh-voice-mode/README.md)。
+以下是开发时常用的设置语义。完整字段见 `src/index.ts` 的 `VoiceSettingsValue` 与 `createVoiceSettingsSchema`，用户说明见[插件中文说明](plugin/dsh-hotline/README.md)。
 
 | 键 | 默认 | 语义 |
 |---|---|---|
@@ -70,7 +70,7 @@ DSH 语音双工插件：进入语音模式 → 流式识别入草稿 → 静音
 | showStatusBar | true | PR #16：输入框上方语音状态条；关则状态只显于麦克风按钮（计时在按钮下方、提示在按钮旁） |
 | showCaptions | true | PR #16：朗读字幕浮层；关则不显示字幕 |
 | senseITN | true | 批 2 P0：SenseVoice 逆文本归一化（数字/日期规范化；默认开） |
-| openaiPreset | ''（手动） | E1 在线 TTS 预设 id（siliconflow-cosyvoice2 / siliconflow-fish / openrouter-openai / openai-official / groq-playai / selfhosted-kokoro / selfhosted-vllm）；选中后 baseUrl/model 按预设、**音色留空时回落预设音色**，key 走设置卡片 → `openaiTts.apiKeys[预设id]` → `openaiTts.apiKey`；真源 `src/tts-openai.ts` OPENAI_PRESETS，经 `GET /voice-mode/presets` 下发 |
+| openaiPreset | ''（手动） | E1 在线 TTS 预设 id（siliconflow-cosyvoice2 / siliconflow-fish / openrouter-openai / openai-official / groq-playai / selfhosted-kokoro / selfhosted-vllm）；选中后 baseUrl/model 按预设、**音色留空时回落预设音色**，key 走设置卡片 → `openaiTts.apiKeys[预设id]` → `openaiTts.apiKey`；真源 `src/tts-openai.ts` OPENAI_PRESETS，经 `GET /hotline/presets` 下发 |
 | openaiBaseUrl | ''（跟随预设/配置文件） | 在线 TTS 端点覆盖：设置卡片可直接填（不必改 profile YAML），优先级 设置 > 预设 > `openaiTts.baseUrl`；留空不覆盖 |
 | openaiModel | '' | 在线 TTS 模型名覆盖，优先级同上；配合「自定义（custom）」预设即可接任意 OpenAI 兼容平台 |
 | openaiApiKey | ''（回落配置文件） | 在线 TTS 的 key：设置卡片填写后存宿主 0600 设置文件，**不回传浏览器**（GET /settings 恒空串 + `keys.*` 布尔）；优先级 面板按预设key > 设置全局key > `openaiTts.apiKeys[预设]` > `openaiTts.apiKey`；`POST /settings {clearSecrets:[…]}` 清除 |
@@ -97,7 +97,7 @@ DSH 语音双工插件：进入语音模式 → 流式识别入草稿 → 静音
 
 ## 诊断
 
-`localStorage.setItem('dsh-voice-mode.telemetry','1')` 后刷新 → `[dsh-voice] <event> {json}` 控制台日志 + 状态条诊断行（delay/floor/resid/peak）。`build=<git短哈希>` 确认版本。
+`localStorage.setItem('dsh-hotline.telemetry','1')` 后刷新 → `[hotline] <event> {json}` 控制台日志 + 状态条诊断行（delay/floor/resid/peak）。`build=<git短哈希>` 确认版本。
 
 延迟埋点链（状态条逐段耗时，2026-11-03 补 final-ready）：**说完 → 端点 → 提交 → 定稿就绪 → 首Token → 首句 → 首chunk → 首音**。
 「提交→定稿就绪」= 宿主定稿耗时（zipformer 尾垫 + SenseVoice 整段重译，关键路径会等 SenseVoice，上限 20s）；「定稿就绪→首Token」= 草稿→发送等待→提交→LLM 首 token（toggle 模式含固定 1200ms 发送窗，hold 模式无）。
@@ -119,10 +119,10 @@ DSH 语音双工插件：进入语音模式 → 流式识别入草稿 → 静音
 
 - `npm run bench:echo-gate`：零依赖离线基准（合成压力档，**不是真机预测器**）
 - `npm run analyze:fixture -- <fixture.json>`：真机录制分析（覆盖率/停顿归因/confirmMs）
-- 录制开关 `localStorage['dsh-voice-mode.record']=meta|full`，用法见 docs/fixture-recording.md
+- 录制开关 `localStorage['dsh-hotline.record']=meta|full`，用法见 docs/fixture-recording.md
 - **真机 fixture 已起步**：4 条 2×2 矩阵（2026-09-14，含音轨，不进公开仓）
 - 决策记录：ADR-0003 VAD 服务端 Silero（已接受，提议下沉客户端待决策；fixture 已实证必要性）· ADR-0004 WebSocket transport（提议，deferred）· ADR-0005 回归基准（已接受）· ADR-0006 打断模式自动探测（已接受）· ADR-0007 情感标签 DSL（**已接受 2026-09-14，先本地后 Edge 分两步**）· ADR-0008 让位语义（**已接受 Phase 1 2026-09-14，#1 backchannel + #2 让位 prompt，#3-5 砍/推迟**）
 
 ## 关键源文件
 
-src/asr.ts（采集/门控/打断引擎）· fixture-recorder.ts（真机录制，默认关）· client.tsx（播放/参考池/手势/UI）· mic-gesture.ts（麦克风按钮纯判定：快捷键与编辑撞车让位 / 进出语音节流 / once 回复读完判据；无 DOM 依赖，PR #16 新增）· aec.ts（NLMS）· asr-host.ts（host ASR/检测通道）· index.ts（路由/SSE/owner）· tts-local.ts（本地 TTS VITS/Kokoro + 精度）· tts-queue.ts（逐会话队列/epoch 打断）· engine-kind.ts（**引擎种类单一真源**：清单 + 云端/本地/第三方判别 + 双语例句判据；加新引擎只改此处）· tts-openai.ts（OpenAI 兼容引擎 + 7 预设表，经 `/presets` 下发）· tts-mimo.ts（小米 MiMo 引擎，独立 key/冷却回退）· asr-replacements.ts（纠错词表 replacer + 体积口径）· settings-form.tsx（设置面板）；tts-runtime.ts（Electron 宿主下 Kokoro 子进程的真 Node 选择，ADR-0011 后续）· settings-store.ts / settings-http-scope.ts（≥0.1.7 设置自持久化，ADR-0009）· i18n.ts / strings.ts / error-text.ts / errors.ts（国际化，ADR-0010）。测试装置：scripts/smoke-runtime.sh（已安装形态/Electron 宿主/桌面外壳 DSHVM_ELECTRON/语音链路 DSHVM_VOICE_CHAIN）、scripts/full-e2e.sh（DSHVM_VOICE_LOOP 真 LLM 闭环）、scripts/verify-install.sh（安装门禁）；test/host-hardening.test.mjs（/models/retry 仅同源 POST、模型树路径校验、错误原文不下行的守卫）
+src/asr.ts（采集/门控/打断引擎）· fixture-recorder.ts（真机录制，默认关）· client.tsx（播放/参考池/手势/UI）· mic-gesture.ts（麦克风按钮纯判定：快捷键与编辑撞车让位 / 进出语音节流 / once 回复读完判据；无 DOM 依赖，PR #16 新增）· aec.ts（NLMS）· asr-host.ts（host ASR/检测通道）· index.ts（路由/SSE/owner）· tts-local.ts（本地 TTS VITS/Kokoro + 精度）· tts-queue.ts（逐会话队列/epoch 打断）· engine-kind.ts（**引擎种类单一真源**：清单 + 云端/本地/第三方判别 + 双语例句判据；加新引擎只改此处）· tts-openai.ts（OpenAI 兼容引擎 + 7 预设表，经 `/presets` 下发）· tts-mimo.ts（小米 MiMo 引擎，独立 key/冷却回退）· asr-replacements.ts（纠错词表 replacer + 体积口径）· settings-form.tsx（设置面板）；tts-runtime.ts（Electron 宿主下 Kokoro 子进程的真 Node 选择，ADR-0011 后续）· settings-store.ts / settings-http-scope.ts（≥0.1.7 设置自持久化，ADR-0009）· i18n.ts / strings.ts / error-text.ts / errors.ts（国际化，ADR-0010）。测试装置：scripts/smoke-runtime.sh（已安装形态/Electron 宿主/桌面外壳 HOTLINE_ELECTRON/语音链路 HOTLINE_VOICE_CHAIN）、scripts/full-e2e.sh（HOTLINE_VOICE_LOOP 真 LLM 闭环）、scripts/verify-install.sh（安装门禁）；test/host-hardening.test.mjs（/models/retry 仅同源 POST、模型树路径校验、错误原文不下行的守卫）

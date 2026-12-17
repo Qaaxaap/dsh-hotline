@@ -1,4 +1,4 @@
-// dsh-voice-mode 采集→partial→final 闭环端到端验证（独立 headless，不干扰用户 GUI）
+// dsh-hotline 采集→partial→final 闭环端到端验证（独立 headless，不干扰用户 GUI）
 // 流程：打开页面 -> 进语音模式（Ctrl+Shift+V）-> fake 麦克风持续发声 -> 校验 /asr 增量请求 200
 //       -> Ctrl 强制发送 -> 校验 final 请求 200 -> 退出语音模式（探针卫生）
 // 用法: node test/capture-e2e.js [BASE]
@@ -21,18 +21,18 @@ async function main() {
   page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('404')) pageErrors.push('CONSOLE:' + m.text().slice(0, 140)) })
   page.on('request', (r) => {
     const u = r.url()
-    if (!u.includes('/voice-mode/asr')) return
+    if (!u.includes('/hotline/asr')) return
     if (u.includes('final=1')) finals.push(u)
     else partials.push(u)
   })
   page.on('response', (res) => {
-    if (res.url().includes('/voice-mode/asr?') && res.url().includes('final=1')) finalResps.push(res.url() + ' -> ' + res.status())
+    if (res.url().includes('/hotline/asr?') && res.url().includes('final=1')) finalResps.push(res.url() + ' -> ' + res.status())
   })
   try {
     // 探针自足：确保 toggle 模式（防其他探针修改全局设置后污染本探针断言）
     await page.goto(BASE, { waitUntil: 'domcontentloaded' })
     await page.evaluate(async () => {
-      await fetch('/api/settings.update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'client-request', rpcId: 'cap', method: 'settings.update', payload: { ns: 'voice-mode', patch: { mode: 'toggle' } } }) })
+      await fetch('/api/settings.update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'client-request', rpcId: 'cap', method: 'settings.update', payload: { ns: 'hotline', patch: { mode: 'toggle' } } }) })
     })
     await page.waitForTimeout(4000)
     let ta = page.locator('textarea').first()
@@ -67,13 +67,13 @@ async function main() {
   } finally {
     try {
       await page.evaluate(async () => {
-        const st = await (await fetch('/voice-mode')).json()
-        if (st.active) await fetch('/voice-mode/toggle', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: st.active, on: false }) })
+        const st = await (await fetch('/hotline')).json()
+        if (st.active) await fetch('/hotline/toggle', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: st.active, on: false }) })
       })
     } catch { /* ignore */ }
     try {
       await page.evaluate(async () => {
-        await fetch('/api/settings.update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'client-request', rpcId: 'capx', method: 'settings.update', payload: { ns: 'voice-mode', patch: { mode: 'toggle' } } }) })
+        await fetch('/api/settings.update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'client-request', rpcId: 'capx', method: 'settings.update', payload: { ns: 'hotline', patch: { mode: 'toggle' } } }) })
       })
     } catch { /* ignore */ }
     await browser.close().catch(() => {})

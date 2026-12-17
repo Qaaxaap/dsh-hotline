@@ -13,7 +13,7 @@
 //   DSH_BASE / DSH_TOKEN / DSH_URL / CHROME_PATH —— 同 capture-live.mjs
 //
 // 语音素材（不随仓库分发，自行生成）：
-//   cd plugin/dsh-voice-mode && node -e "
+//   cd plugin/dsh-hotline && node -e "
 //     import('msedge-tts').then(async (m) => {
 //       const t = new m.MsEdgeTTS();
 //       await t.setMetadata('zh-CN-XiaoxiaoNeural', m.OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..', '..');
-const PLUGIN = join(REPO, 'plugin', 'dsh-voice-mode');
+const PLUGIN = join(REPO, 'plugin', 'dsh-hotline');
 
 const DSH_BASE = (process.env.DSH_BASE || 'http://127.0.0.1:3018').replace(/\/+$/, '');
 const DSH_TOKEN = process.env.DSH_TOKEN || '';

@@ -1,15 +1,15 @@
-# Hotline fork 文档索引（基线：dsh-voice-mode）
+# Hotline fork 文档索引（基线：上游 dsh-voice-mode v0.7.55）
 
-本仓库是 Hotline fork，远端为 [Qaaxaap/dsh-hotline](https://github.com/Qaaxaap/dsh-hotline)。Hotline 的改造总计划见 [Hotline 改造计划](plan/2026-12-17-hotline-plan.md)，fork 的基建审计与改名待办见 [Fork 基建审计](plan/2026-12-17-fork-infrastructure.md)。当前基线包名、插件目录、设置命名空间与 HTTP 路由仍沿用上游 dsh-voice-mode；上游历史文档保留如下，供回溯与开发参考。
+本仓库是 Hotline fork，远端为 [Qaaxaap/dsh-hotline](https://github.com/Qaaxaap/dsh-hotline)。Hotline 的改造总计划见 [Hotline 改造计划](plan/2026-12-17-hotline-plan.md)，用户确认的需求见 [Hotline 需求规格](plan/2026-12-17-hotline-requirements.md)，fork 的基建审计与改名记录见 [Fork 基建审计](plan/2026-12-17-fork-infrastructure.md)。项目身份与路径已改为 `dsh-hotline` / `hotline`（见需求规格第 2 节）；语音功能改造尚未开始。上游历史文档保留如下，供回溯与开发参考。
 
 当前发布与任务状态见[当前恢复点](rules/STATE.md)，近期迭代见[11 月实施规划](plan/plan-2026-11.md)与[产品路线图](plan/roadmap-2026-10.md)。开发者从[贡献指南](../CONTRIBUTING.md)开始，架构与模块见[开发者上下文](../CONTEXT.md)和[架构速查](CONTEXT.md)。
 
-> 终端用户请直接阅读仓库根 [README.md](../README.md)、[plugin/dsh-voice-mode/README.md](../plugin/dsh-voice-mode/README.md) 或 [English README](../plugin/dsh-voice-mode/README.en.md)。
+> 终端用户请直接阅读仓库根 [README.md](../README.md)、[plugin/dsh-hotline/README.md](../plugin/dsh-hotline/README.md) 或 [English README](../plugin/dsh-hotline/README.en.md)。
 
 ## 快速导航
 
-1. **安装与上手** → [README.md](../README.md) / [plugin/dsh-voice-mode/README.md](../plugin/dsh-voice-mode/README.md)
-2. **快捷键与设置项** → [插件中文说明](../plugin/dsh-voice-mode/README.md)（「操作手势与快捷键」和「设置面板与全部配置项」）
+1. **安装与上手** → [README.md](../README.md) / [plugin/dsh-hotline/README.md](../plugin/dsh-hotline/README.md)
+2. **快捷键与设置项** → [插件中文说明](../plugin/dsh-hotline/README.md)（「操作手势与快捷键」和「设置面板与全部配置项」）
 3. **宿主与平台兼容性** → [docs/compat-contract.md](compat-contract.md)
 4. **故障排查与真机验收** → [常见问题排查](../README.md#常见问题排查) + [真机验收清单](qa/real-machine-acceptance-checklist.md)
 5. **架构与设计决策** → [CONTEXT.md](../CONTEXT.md) + [docs/adr/](adr/README.md)（15 篇 ADR）+ [docs/glossary.md](glossary.md)

@@ -40,7 +40,7 @@ async function main() {
   await page.waitForTimeout(1500)
 
   const result = await page.evaluate(() => {
-    const card = document.querySelector('[data-dshvm-settings="card"]')
+    const card = document.querySelector('[data-hotline-settings="card"]')
     if (!card) return { card: false }
     const rows = [...card.querySelectorAll('label, div')]
     const text = card.innerText || ''

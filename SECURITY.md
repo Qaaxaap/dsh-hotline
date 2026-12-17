@@ -1,6 +1,6 @@
 # 安全策略 / Security Policy
 
-> 本仓库是 Hotline fork（[Qaaxaap/dsh-hotline](https://github.com/Qaaxaap/dsh-hotline)），安全策略继承自上游 dsh-voice-mode。当前基线包名仍为 dsh-voice-mode，插件目录、HTTP 前缀、设置文件与缓存路径也暂未改名；改名与迁移在后续代码阶段进行。
+> 本仓库是 Hotline fork（[Qaaxaap/dsh-hotline](https://github.com/Qaaxaap/dsh-hotline)），安全策略继承自上游 dsh-voice-mode。项目身份已改为 `dsh-hotline` / `hotline`：插件目录为 `plugin/dsh-hotline`，HTTP 前缀为 `/hotline`，设置文件为 `hotline.settings.json`，模型缓存为 `~/.cache/dsh-hotline/models`。旧 `dsh-voice-mode` 设置不迁移。
 
 ## 支持的版本 / Supported versions
 
@@ -14,9 +14,9 @@ Please do **not** disclose vulnerability details in a public issue. Use GitHub's
 
 ## 范围与威胁模型 / Scope
 
-插件的 HTTP 面（`/voice-mode/*`）遵循宿主安全模型：默认仅回环访问（显式开放 LAN 时需部署侧鉴权；设置与密钥写入要求来源地址为回环）、同源与跨站请求头校验、请求体大小上限、按端点限流及会话存在性校验；在线 TTS 密钥仅以权限 0600 保存在宿主侧覆盖层文件，读取接口永不回传明文，远程合成请求禁用跨源重定向并拒绝内嵌凭据的地址；模型下载限制目标主机，主要模型文件按固定 SHA256 校验，辅助目录文件使用文件清单与本地存在性检查。权限与数据流的完整披露见 [中文使用说明](plugin/dsh-voice-mode/README.md) 的「权限、隐私与安全边界」。
+插件的 HTTP 面（`/hotline/*`）遵循宿主安全模型：默认仅回环访问（显式开放 LAN 时需部署侧鉴权；设置与密钥写入要求来源地址为回环）、同源与跨站请求头校验、请求体大小上限、按端点限流及会话存在性校验；在线 TTS 密钥仅以权限 0600 保存在宿主侧覆盖层文件，读取接口永不回传明文，远程合成请求禁用跨源重定向并拒绝内嵌凭据的地址；模型下载限制目标主机，主要模型文件按固定 SHA256 校验，辅助目录文件使用文件清单与本地存在性检查。权限与数据流的完整披露见 [中文使用说明](plugin/dsh-hotline/README.md) 的「权限、隐私与安全边界」。
 **反代部署边界**：同机反向代理下到达插件的连接源地址恒为回环，插件自身的「仅回环」判断无法区分经反代的远端用户——此时身份与访问控制由宿主/反代鉴权承担（dsh 0.3.0+ 自带鉴权；旧宿主或将宿主直接暴露到 LAN 时须自行加鉴权）。`X-Forwarded-For` 仅用于限流分桶，其首段可由客户端伪造，不作为身份凭据；不要把限流当作认证。LAN/公网暴露前请阅读插件 README 的「权限、隐私与安全边界」。
-The plugin's HTTP surface (`/voice-mode/*`) follows the host security model: loopback by default (explicit LAN exposure requires deployment authentication; settings and secret writes require a loopback source address), same-origin and cross-site fetch checks, body-size caps, per-endpoint rate limiting, and session existence checks; online TTS API keys are stored host-side only with 0600 permissions and never returned in plaintext, and remote synthesis requests disallow redirects and reject embedded URL credentials; model downloads restrict destination hosts, with pinned SHA256 digests for primary model files and manifest/presence checks for auxiliary directories. See "Permissions, Privacy & Security" in [English Documentation](plugin/dsh-voice-mode/README.en.md) for the full disclosure.
+The plugin's HTTP surface (`/hotline/*`) follows the host security model: loopback by default (explicit LAN exposure requires deployment authentication; settings and secret writes require a loopback source address), same-origin and cross-site fetch checks, body-size caps, per-endpoint rate limiting, and session existence checks; online TTS API keys are stored host-side only with 0600 permissions and never returned in plaintext, and remote synthesis requests disallow redirects and reject embedded URL credentials; model downloads restrict destination hosts, with pinned SHA256 digests for primary model files and manifest/presence checks for auxiliary directories. See "Permissions, Privacy & Security" in [English Documentation](plugin/dsh-hotline/README.en.md) for the full disclosure.
 **Reverse-proxy boundary**: behind a same-host reverse proxy, every connection reaching the plugin comes from loopback, so the plugin's loopback-only checks cannot distinguish remote users proxied through it. Authentication and access control must come from the host / proxy (dsh 0.3.0+ ships authentication; older hosts or direct LAN exposure need their own auth). `X-Forwarded-For` is used only for rate-limit bucketing, its leftmost entry is client-controlled and it is not an identity credential; do not treat rate limiting as authentication. Read "Permissions, Privacy & Security" in the plugin README before exposing the host to a LAN or the public internet.
 
 ## 遥测与启动外联 / Telemetry & Startup Network
@@ -34,7 +34,7 @@ The plugin's HTTP surface (`/voice-mode/*`) follows the host security model: loo
 2. **`HARDCODED_SECRET` — Edge TTS 内联产物**
    命中的是 `MsEdgeTTS.TRUSTED_CLIENT_TOKEN`（`"6A5AA1D4EAFF4E9FB37E23D68491D6F4"`）。该值是 **Edge 朗读协议规定的固定客户端令牌**，在上游 `msedge-tts` 包的公开源码中同样以明文声明（其 `dist/MsEdgeTTS.js`），不是本仓库的密钥，也不授予任何权限；本仓库只是按 MIT 许可内联该第三方包。
 
-3. **`DANGEROUS_DYNAMIC_EXECUTION` — `plugin/dsh-voice-mode/test/*.test.mjs`（5 处）**
-   治理前命中的 `new Function(...)` 全部位于**测试文件**：这类合同级测试会把源码中的一段代码块抽出来、在注入桩依赖后执行，用以断言「接线是否完整」（例如 `steer-submit-behavior.test.mjs` 断言提交分支的兜底腿与写回分流腿）。**生产代码 `plugin/dsh-voice-mode/src/` 中 `eval` 与 `new Function` 零命中**（可用 `grep -rnE "\beval\(|new Function\(" src/` 复核），因此不存在对不可信输入的动态执行。
+3. **`DANGEROUS_DYNAMIC_EXECUTION` — `plugin/dsh-hotline/test/*.test.mjs`（5 处）**
+   治理前命中的 `new Function(...)` 全部位于**测试文件**：这类合同级测试会把源码中的一段代码块抽出来、在注入桩依赖后执行，用以断言「接线是否完整」（例如 `steer-submit-behavior.test.mjs` 断言提交分支的兜底腿与写回分流腿）。**生产代码 `plugin/dsh-hotline/src/` 中 `eval` 与 `new Function` 零命中**（可用 `grep -rnE "\beval\(|new Function\(" src/` 复核），因此不存在对不可信输入的动态执行。
 
 这些历史命中已在 0.7.33 中通过等价改写消除，本地同款扫描器复测为 100 分、0 命中。扫描结果只反映特定规则与扫描时点，不能替代安全审查，也不构成无漏洞保证。

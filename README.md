@@ -10,7 +10,7 @@ Review 代码时，你通常知道是哪个 DSH 会话写的。Hotline 的目标
 
 ## 当前是什么状态
 
-**Hotline 目前仍是上游 [dsh-voice-mode](https://github.com/qishuilalala/dsh-voice-mode) v0.7.55 的 fork，代码改造尚未开始。** 当前仓库里的插件仍叫 `dsh-voice-mode`，语音识别是本地流式 ASR（zipformer2 加可选的 SenseVoice），朗读支持 Edge 在线、本地 VITS / Kokoro 和其他在线引擎，唤醒词靠识别文本匹配。
+**Hotline 目前仍是上游 [dsh-voice-mode](https://github.com/qishuilalala/dsh-voice-mode) v0.7.55 的 fork，语音功能改造尚未开始。** 项目身份已改为 `dsh-hotline`：根包与插件包名为 `dsh-hotline`，插件目录为 `plugin/dsh-hotline/`，Cordis row id 与 host 导出 `name` 为 `hotline`，客户端构建 id 为 `dsh-hotline`，HTTP 前缀为 `/hotline`，设置命名空间与文件为 `hotline` / `hotline.settings.json`，模型缓存为 `~/.cache/dsh-hotline/models`。旧 `dsh-voice-mode` 设置不迁移，按全新插件处理。当前语音识别仍是本地流式 ASR（zipformer2 加可选的 SenseVoice），朗读支持 Edge 在线、本地 VITS / Kokoro 和其他在线引擎，唤醒词靠识别文本匹配。
 
 改造计划（都还没实现）：
 
@@ -23,7 +23,7 @@ Review 代码时，你通常知道是哪个 DSH 会话写的。Hotline 的目标
 
 ## 当前基线支持什么
 
-以下功能在当前 fork 的 `dsh-voice-mode` 基线里可用，来源于上游插件：
+以下功能在当前 fork 的 `dsh-hotline` 基线里可用，来源于上游插件：
 
 - 在当前 DSH 会话中进入语音模式：`Ctrl+Shift+V` 或输入框旁的麦克风按钮；支持持续聆听、按住说话、说完就关三种交互方式。
 - 本地流式识别（模型在电脑上运行，边说边出字；zipformer2 模型，可选 SenseVoice 定稿）：文字写进草稿，停顿后自动发送（可关闭）；支持识别纠错词表、发送前用大模型轻量纠错、快捷键和设置面板。
@@ -35,7 +35,7 @@ Review 代码时，你通常知道是哪个 DSH 会话写的。Hotline 的目标
 
 ## 当前基线怎么用
 
-当前基线的包名和安装方式还没改，安装与完整设置仍按[上游插件文档](plugin/dsh-voice-mode/README.md)（那仍是上游文档）。
+当前基线尚未发布到 npm，安装方式仍按[插件详细说明](plugin/dsh-hotline/README.md)（基于上游 v0.7.55 的文档，身份与路径已同步为 Hotline）；完整设置项和故障排查也见该文档。
 
 1. 在当前 DSH 会话里按 `Ctrl+Shift+V`（macOS 为 Control+Shift+V），或点输入框旁的麦克风，进入语音模式并允许麦克风权限。
 2. 首次进入会自动下载本地识别模型（约 160 MB 的流式模型，另可选约 228 MB 的 SenseVoice 定稿模型），下载完成前需要等待。
@@ -63,7 +63,7 @@ Review 代码时，你通常知道是哪个 DSH 会话写的。Hotline 的目标
 
 - 本地开发：[CONTRIBUTING.md](CONTRIBUTING.md) 说明 Nix devShell、direnv、Just 任务和 Git 钩子的使用方式。
 - [Hotline 改造计划](docs/plan/2026-12-17-hotline-plan.md)：DeepSeek 云端语音、小型本地 KWS、失焦监听与改造顺序。
-- [上游插件详细说明](plugin/dsh-voice-mode/README.md)：当前基线的完整配置、快捷键与故障排查（上游文档）。
+- [插件详细说明](plugin/dsh-hotline/README.md)：当前基线的完整配置、快捷键与故障排查（基于上游文档）。
 - [开发者上下文](CONTEXT.md) 与 [文档索引](docs/README.md)：上游代码架构、ADR、测试与兼容矩阵。
 - 上游的 GitHub 流程、ADR 与历史文档仍保留在仓库内，便于对照。
 
@@ -76,4 +76,4 @@ Hotline 以 [MIT 许可](LICENSE) 发布；`LICENSE` 保留上游原文，未改
 
 ## 致谢
 
-上游作者、社区贡献、第三方组件与完整版权说明见 [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md)；内联第三方包的许可全文见 [THIRD_PARTY_NOTICES.md](plugin/dsh-voice-mode/THIRD_PARTY_NOTICES.md)。
+上游作者、社区贡献、第三方组件与完整版权说明见 [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md)；内联第三方包的许可全文见 [THIRD_PARTY_NOTICES.md](plugin/dsh-hotline/THIRD_PARTY_NOTICES.md)。

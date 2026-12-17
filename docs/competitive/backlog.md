@@ -1,4 +1,4 @@
-# dsh-voice-mode 借鉴 backlog（竞品扫描收敛 + 落地状态）
+# dsh-hotline 借鉴 backlog（竞品扫描收敛 + 落地状态）
 
 > **锚点口径（2026-11-19）**：本文是**历史竞争 backlog 与时点对照**。条目内的 `file:line` 为当时快照（已在条目里显式标注「原值/当时行号/历史时点」等勘误），**不再逐轮回填**；现行依据一律以**符号锚**（文件 + 符号名）为准，符合 [ADR README](../adr/README.md)「符号锚为权威 + 行号快照为辅」。
 
@@ -56,7 +56,7 @@
 - **zipformer2 热词暴露**（批 1 落地 `9467c81` → 批 7M 砍 `e3423ef`）：asrHotwords / asrHotwordsScore 已砍，仅存档。
 - **SenseVoice 语言显式锁定**（批 2 落地 `3025e1b` → 批 7M 砍 `4532b48`）：recognitionLanguage 已砍，仅存档。
 - **B8 Wispr 100+ 语种入口**（Need-PoC → 批 7M 失效）：依赖 recognitionLanguage 已砍，仅存档。
-- **README 设置表 4 漏列 + 3 个误传字段**（2026-09-15 沉睡能力审计 → 2026-09-14 `ebe55b2` 已修 4 漏列；本轮复核闭合）：4 字段（`autoResume` / `bargeInMode` / `echoGateDb` / `senseVoice`）现已在 `plugin/dsh-voice-mode/README.md:81-116` 设置表内（表 28 行 ≡ schema `settings-schema.ts:211-357` 28 键，**双向零差集**）；「误传字段」`heldHint` / `cursorHint` / `recallAuto` **全仓历史对 `src/` / `test/` / 任何 README 均 0 命中**——本仓**从未存在**（仅见于调研文档对上游 fork 与用户消息的记录），删除动作本就无对象。仅存档。
+- **README 设置表 4 漏列 + 3 个误传字段**（2026-09-15 沉睡能力审计 → 2026-09-14 `ebe55b2` 已修 4 漏列；本轮复核闭合）：4 字段（`autoResume` / `bargeInMode` / `echoGateDb` / `senseVoice`）现已在 `plugin/dsh-hotline/README.md:81-116` 设置表内（表 28 行 ≡ schema `settings-schema.ts:211-357` 28 键，**双向零差集**）；「误传字段」`heldHint` / `cursorHint` / `recallAuto` **全仓历史对 `src/` / `test/` / 任何 README 均 0 命中**——本仓**从未存在**（仅见于调研文档对上游 fork 与用户消息的记录），删除动作本就无对象。仅存档。
 
 ---
 
@@ -66,7 +66,7 @@
 |---|---|---|---|---|
 | A2 会后「3 条要点 + 行动项」摘要卡片 | Ready | 1.5-2 天 | `index.ts` 的 `/config` exact 路由（`kind:'exact'` + `path:\`${base}/config\``，仿 `/recap` 增同形路由；HEAD 全仓无 `/recap`，属待新增范式）+ `client.tsx` 的 `VoiceStatusBar`（原值 `index.ts:629-664` 落在限流 bucket 注释 / `client.tsx:2423` 是 `await cancelP`，以及 2026-10-21 前快照的 `index.ts:1051-1091` / `client.tsx:3507`，均已漂移——2026-10-21 R15-J 改按**符号锚**重锚，行号待最终 HEAD 稳定后统一回填） | 无需求牵引推迟 |
 | A5 `interruptThreshold_ms` + `eagerness` 暴露 | Ready | 0.5-1 天 | `index.ts:294-409` 设置 zod schema 主体（`createVoiceSettingsSchema` 的 `return z.object({`）+ `index.ts:260-289`（历史时点） `DESC` 字段说明块（schema `.description()` 的取值来源，原写的行号快照实际落在 `DESC` 块、非 schema 主体（行号随源码变动，此后只记符号））+ `asr.ts:125-150` config 接口（原写 `asr.ts` 越界跨到 `SegmentMeta`）+ strings.ts `*Label` 镜像键（行标题唯一真源；FIELD_LABELS 全仓 0 命中，已随整合批删除） | 无需求牵引推迟（竞品对齐，本仓无迁移用户） |
-| A6 浮动状态条 + 启动 chime | Ready | 0.5-1 天 | `client.tsx` 的 `beepCtx` 声明 + `client.tsx` 的 holding CSS（`html.dshvm-holding`）+ `client.tsx` 的 holding state（`const [holding, setHolding] = useState`）；原写 `:168-174` 是文件头注释/`BUILD_TAG`、`:1233` 与 `:2156` 均为 `} catch {`，以及 2026-10-21 前快照的 `:201`/`:1675`/`:3114`，均已漂移——2026-10-21 R15-J 改按**符号锚**重锚 | 无需求牵引推迟 |
+| A6 浮动状态条 + 启动 chime | Ready | 0.5-1 天 | `client.tsx` 的 `beepCtx` 声明 + `client.tsx` 的 holding CSS（`html.hotline-holding`）+ `client.tsx` 的 holding state（`const [holding, setHolding] = useState`）；原写 `:168-174` 是文件头注释/`BUILD_TAG`、`:1233` 与 `:2156` 均为 `} catch {`，以及 2026-10-21 前快照的 `:201`/`:1675`/`:3114`，均已漂移——2026-10-21 R15-J 改按**符号锚**重锚 | 无需求牵引推迟 |
 | A10 AI 主播开场问候 | Ready | 1.5-2 天 | `index.ts` 的 `/config` exact 路由仿 `/greeting`（HEAD 全仓无 `/greeting`，属待新增范式）+ `tts-queue.ts` 的 `enqueue`（原写 `tts-queue.ts` 的 `backoffTimers` 字段区（`backoffTimers` 字段区），以及 2026-10-21 前快照的 `index.ts` `/config` 路由 / `tts-queue.ts:427-445`，均已漂移——2026-10-21 R15-J 改按**符号锚**重锚） | 无需求牵引推迟（建议固定模板不调 LLM） |
 | B3 WebRTC APM3 替代自研 NLMS | Need-PoC | PoC 1-2 周 | `aec.ts`（`NlmsAec`，NLMS 自研兜底，无 bypass 开关，按符号定位） + `audio-worklet.ts` + ADR-0001/0005 | 需 PoC 实证 ERLE > 自研 NLMS |
 | B5 ADR-0004 协议骨架升级（WebSocket + seq/ts） | Need-ADR | 待 ADR | `asr.ts:264` segmentEpoch + `asr.ts` detectGeneration（原写 `:235,247` 实为 `speechMs`/`partialInFlight`）+ `index.ts:696`（历史时点） turnGen 声明 + `index.ts:1181-1182`（历史时点） get/set 与 `:1151` 迟到回合守卫（原写 `:391` 是 zod `.description(`；`index.ts:696`（历史时点） 的 `turnGen`/`:995-1006` 为 2026-10-21 前快照，已随 R15 各批重写漂移）+ `tts-queue.ts:243/:212` `SessionQueue.epoch` 声明（原写 `:174-182` 是测试局限注释；`:207-212` 未覆盖 :204 声明行，本轮订正为 `:204/:212`） | 需 ADR-0004 拍板（升级 accepted） |

@@ -182,7 +182,7 @@
 | 决策 | 执行 | 结果 |
 |---|---|---|
 | D1 engines.dsh 带上界 | `">=0.1.1-rc.2"` → `">=0.1.1-rc.2 <0.3.0"`（package.json + 根/插件中英 README + CONTEXT 同步） | ✅ 已落地；官方 market 对宽范围误报（#9907）随之规避 |
-| D2 四层验证 | ensure-core ×2 → anchors 9/9 ×2 → typecheck-dual ×2（cordis 映射补表）→ smoke-runtime 16/16 ×2 → full-e2e（DSHVM_VOICE_LOOP=1）4 帧/0 错 ×2 | ✅ 全绿；**抓到两处静态 diff 未覆盖的宿主行为变化**：① alpha.4 起 engines.dsh 硬校验；② alpha.4/5 起 Settings 入口移入「Account menu」弹出层 + 未认证登录门 |
+| D2 四层验证 | ensure-core ×2 → anchors 9/9 ×2 → typecheck-dual ×2（cordis 映射补表）→ smoke-runtime 16/16 ×2 → full-e2e（HOTLINE_VOICE_LOOP=1）4 帧/0 错 ×2 | ✅ 全绿；**抓到两处静态 diff 未覆盖的宿主行为变化**：① alpha.4 起 engines.dsh 硬校验；② alpha.4/5 起 Settings 入口移入「Account menu」弹出层 + 未认证登录门 |
 | D3 本地 dsh 口径 | 维持 latest（0.2.0-rc.2）；0.2.1 稳定且矩阵覆盖后按 UPGRADES.md SOP 升级 | ✅ 口径成文（docs/rules/archive/STATE-until-2026-11-12.md 恢复点） |
 | D4 发版工具链 | check-dsh-version.sh 弃用指引改回 release.sh；RELEASE-WORKFLOW.md §7 记录反转 | ✅ 已落地 |
 | D5 社区 | issue #14（CI 自动开的未覆盖版本单）用 §19 实证跟进后关闭；#8250 回帖稿落盘 `docs/research/reply-8250-draft.md`——**两个 GH token 对官方仓库均无写权限（FORBIDDEN），回帖需维护者网页端发布**（人工步骤） | ⚠ 一半完成 |

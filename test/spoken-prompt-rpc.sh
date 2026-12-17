@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# dsh-voice-mode 口语化提示词 RPC 端到端验证（不经浏览器输入框，避开 Q13 打字退出）
+# dsh-hotline 口语化提示词 RPC 端到端验证（不经浏览器输入框，避开 Q13 打字退出）
 # 流程：创建新会话 -> toggle 进入语音模式 -> 启动 SSE 收集 -> session.prompt 发消息
 #       -> 收集/验证：SSE audio 帧 + 会话 request/header system 含语音提示词 + 回复口语化
 #
@@ -82,14 +82,14 @@ echo "SID=$SID"
 # VOICE_LANG=en|zh：模拟客户端上报的界面语言（决定口语化提示词版本）；不设 = 旧客户端行为（默认中文版）。
 LANG_FIELD=""
 [ -n "${VOICE_LANG:-}" ] && LANG_FIELD=",\"lang\":\"$VOICE_LANG\""
-TOG=$(curl -s -b "$COOKIE_FILE" --max-time 10 -X POST "$BASE/voice-mode/toggle" \
+TOG=$(curl -s -b "$COOKIE_FILE" --max-time 10 -X POST "$BASE/hotline/toggle" \
   -H 'content-type: application/json' \
   -d "{\"sessionId\":\"$SID\",\"on\":true$LANG_FIELD}")
 echo "TOGGLE: $TOG"
 
 # 3. SSE 音频收集（后台）
 rm -f /tmp/vm-sse.log
-curl -N -s -b "$COOKIE_FILE" --max-time 180 "$BASE/voice-mode/stream" > /tmp/vm-sse.log &
+curl -N -s -b "$COOKIE_FILE" --max-time 180 "$BASE/hotline/stream" > /tmp/vm-sse.log &
 SSE_PID=$!
 
 # 4. 发送消息（0.1.5 起 requestId 为必填；≤0.1.2 多余字段会被忽略，双版本通用）

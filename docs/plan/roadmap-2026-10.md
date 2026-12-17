@@ -81,7 +81,7 @@ Google Cloud TTS 要求开启 billing，超出免费字符后计费，且部分�
 - [Kokoro 模型卡](https://huggingface.co/hexgrad/Kokoro-82M)、[CosyVoice](https://github.com/QwenAudio/CosyVoice)：上游模型与当前 ONNX 转换物分别审核。
 - [Piper 当前项目](https://github.com/OHF-Voice/piper1-gpl)：当前代码标明 GPL-3.0；不能照搬旧 fork 的许可假设，也不能凭进程隔离自行宣布不存在分发义务。暂不直接内联。
 
-不新增通用插件市场、全能 provider registry 或任意脚本执行接口。现有 [TtsEngine](../../plugin/dsh-voice-mode/src/tts-queue.ts) 已承担字节合成、取消与关闭；只有第二个真实后端暴露出共同需求后，才改变接口。真正流式音频需要独立协议与取消测试，不能把一次性 Buffer 包装成“流式”宣传。
+不新增通用插件市场、全能 provider registry 或任意脚本执行接口。现有 [TtsEngine](../../plugin/dsh-hotline/src/tts-queue.ts) 已承担字节合成、取消与关闭；只有第二个真实后端暴露出共同需求后，才改变接口。真正流式音频需要独立协议与取消测试，不能把一次性 Buffer 包装成“流式”宣传。
 
 ## 5. 竞品借鉴：转化为可验证机制
 

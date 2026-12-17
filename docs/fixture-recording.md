@@ -9,11 +9,11 @@
 
 ## 准备（一次）
 
-1. 确认插件是本地版本：浏览器控制台应有 `[dsh-voice] build=<git 短哈希>`
+1. 确认插件是本地版本：浏览器控制台应有 `[hotline] build=<git 短哈希>`
 2. 打开录制开关（控制台执行，然后**刷新页面**）：
 
 ```js
-localStorage.setItem('dsh-voice-mode.record', 'meta')
+localStorage.setItem('dsh-hotline.record', 'meta')
 ```
 
 | 档位 | 内容 | 体积 |
@@ -23,7 +23,7 @@ localStorage.setItem('dsh-voice-mode.record', 'meta')
 
 先用 `meta` 回答统计问题。只有确需音轨重放且录制者同意时再切到 `full`；后者包含真实语音。完成后移除该 localStorage 开关并刷新页面。
 
-关掉：`localStorage.removeItem('dsh-voice-mode.record')`
+关掉：`localStorage.removeItem('dsh-hotline.record')`
 
 ---
 
@@ -69,7 +69,7 @@ localStorage.setItem('dsh-voice-mode.record', 'meta')
 
 ## 录完
 
-下载的文件名形如 `dshvm-fixture-2026-09-02T...-exit.json`。
+下载的文件名形如 `hotline-fixture-2026-09-02T...-exit.json`。
 
 ```bash
 node scripts/analyze-fixture.mjs <文件路径>

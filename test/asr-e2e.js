@@ -1,4 +1,4 @@
-// dsh-voice-mode host ASR 端到端测试：真实 wav -> 流式分段 POST -> 定稿文本
+// dsh-hotline host ASR 端到端测试：真实 wav -> 流式分段 POST -> 定稿文本
 // 用法:
 //   node test/asr-e2e.js <wav路径> [sessionId]                   # 默认短段流式
 //   node test/asr-e2e.js --60s [--e2e]                           # 60s 长段话 fixture 自检（批 E Q1 缺口补建，批 7N 重做 3/5）
@@ -41,7 +41,7 @@ async function main() {
   }
 
   // 进入语音模式
-  let res = await fetch(`${BASE}/voice-mode/toggle`, {
+  let res = await fetch(`${BASE}/hotline/toggle`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ sessionId: sid, on: true }),
@@ -62,7 +62,7 @@ async function main() {
     acc = merged
     const body = Buffer.from(acc.buffer, acc.byteOffset, acc.byteLength)
     const t0 = performance.now()
-    const r = await fetch(`${BASE}/voice-mode/asr?sessionId=${sid}&final=0`, {
+    const r = await fetch(`${BASE}/hotline/asr?sessionId=${sid}&final=0`, {
       method: 'POST',
       headers: { 'content-type': 'application/octet-stream' },
       body,
@@ -74,7 +74,7 @@ async function main() {
       // 下载中：轮询等就绪（每次 5s）；就绪后重发同一累计快照
       for (let i = 0; i < 120; i++) {
         await new Promise((r2) => setTimeout(r2, 5000))
-        const r2 = await fetch(`${BASE}/voice-mode/asr?sessionId=${sid}&final=0`, {
+        const r2 = await fetch(`${BASE}/hotline/asr?sessionId=${sid}&final=0`, {
           method: 'POST',
           headers: { 'content-type': 'application/octet-stream' },
           body: Buffer.from(acc.buffer, acc.byteOffset, acc.byteLength),
@@ -102,7 +102,7 @@ async function main() {
   // 尾垫 0.5s 静音 + final
   const pad = new Float32Array(Math.floor(sampleRate * 0.5))
   const tf0 = performance.now()
-  const r = await fetch(`${BASE}/voice-mode/asr?sessionId=${sid}&final=1`, {
+  const r = await fetch(`${BASE}/hotline/asr?sessionId=${sid}&final=1`, {
     method: 'POST',
     headers: { 'content-type': 'application/octet-stream' },
     body: Buffer.from(pad.buffer, pad.byteOffset, pad.byteLength),
@@ -112,7 +112,7 @@ async function main() {
   console.log('FINAL TEXT:', JSON.stringify(out.text ?? out))
 
   // 退出
-  await fetch(`${BASE}/voice-mode/toggle`, {
+  await fetch(`${BASE}/hotline/toggle`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ sessionId: sid, on: false }),
