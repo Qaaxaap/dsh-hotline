@@ -2,6 +2,8 @@
 
 给 DeepSeek Harness（DSH）当前会话的语音热线。
 
+[![Vibe-Scale 3.0(V2|U1|T1): Significant AI with gaps](https://img.shields.io/badge/Vibe--Scale%203.0(V2%7CU1%7CT1)-Significant%20AI%20with%20gaps-ffe066)](https://github.com/vibesdk/vibe-scale/blob/main/scale/vibe-3.md#v2-u1-t1-score-30--significant-ai-with-gaps)
+
 ## 它解决什么
 
 Review 代码时，你通常知道是哪个 DSH 会话写的。Hotline 的目标是：不切回 DSH 页面，也不点语音按钮，直接叫醒那个会话，问一句“这块为什么这样写”，然后听它回答；后面的追问继续留在同一个会话的上下文里。
@@ -18,6 +20,18 @@ Review 代码时，你通常知道是哪个 DSH 会话写的。Hotline 的目标
 - 继续把文档精简成面向使用者的说明。
 
 已发布版本：v0.7.55（上游 dsh-voice-mode 基线）
+
+## 当前基线支持什么
+
+以下功能在当前 fork 的 `dsh-voice-mode` 基线里可用，来源于上游插件：
+
+- 在当前 DSH 会话中进入语音模式：`Ctrl+Shift+V` 或输入框旁的麦克风按钮；支持持续聆听、按住说话、说完就关三种交互方式。
+- 本地流式识别（模型在电脑上运行，边说边出字；zipformer2 模型，可选 SenseVoice 定稿）：文字写进草稿，停顿后自动发送（可关闭）；支持识别纠错词表、发送前用大模型轻量纠错、快捷键和设置面板。
+- 回复朗读：默认 Edge 在线；也可选本地离线的 VITS（中文）或 Kokoro（中英混读），以及 OpenAI 兼容在线服务和小米 MiMo；支持逐句播放、实时字幕、开口打断、回放上一句和上一轮。
+- 可选唤醒词：只在持续聆听模式生效，靠识别出的文字匹配，不是独立的唤醒词模型。
+- 当前绑定进入语音模式时所在的 DSH 会话；同一时间只保留一个语音会话。
+
+已知边界见下面的“现在还不能做什么”。
 
 ## 当前基线怎么用
 
