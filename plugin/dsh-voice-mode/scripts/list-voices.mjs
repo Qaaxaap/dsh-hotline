@@ -7,7 +7,14 @@
  *   node scripts/list-voices.mjs zh         # 仅中文（zh-CN / zh-HK / zh-TW）
  *   node scripts/list-voices.mjs zh,en      # 多区域过滤（逗号分隔前缀）
  */
-import { MsEdgeTTS } from 'msedge-tts'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+// msedge-tts 在发布包里被内联为 lib/msedge-tts.cjs（devDependencies 里的 msedge-tts 不随包安装）；
+// 与 scripts/probe-edge-tts.mjs 同法加载，保证 npm/pnpm 安装形态下也能列出音色。
+const here = dirname(fileURLToPath(import.meta.url))
+const { MsEdgeTTS } = createRequire(import.meta.url)(join(here, '..', 'lib', 'msedge-tts.cjs'))
 
 const filter = (process.argv[2] ?? '').split(',').filter(Boolean).map((s) => s.trim().toLowerCase())
 

@@ -6,8 +6,9 @@
  */
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const root = join(dirname(new URL(import.meta.url).pathname), '..')
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const lock = readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8').replace(/\r\n/g, '\n')
 const packages = lock.split(/^packages:\n/m, 2)[1]?.split(/^snapshots:\n/m, 1)[0] ?? ''
 const { devDependencies } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))

@@ -6,8 +6,9 @@
  */
 import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const root = resolve(dirname(new URL(import.meta.url).pathname), '..')
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const meta = JSON.parse(readFileSync(join(root, 'lib/.msedge-tts.meta.json'), 'utf8'))
 
 /** 从 metafile 的输入路径提取包根目录（兼容 pnpm 的 .pnpm 虚拟存储路径）。 */
