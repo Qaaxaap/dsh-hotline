@@ -13,7 +13,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 if [ $# -eq 0 ]; then
-  VERSIONS=($(bash scripts/verify-dual.sh --list))
+  VERSIONS_STR="$(bash scripts/verify-dual.sh --list)"
+  VERSIONS=()
+  while IFS= read -r v; do VERSIONS+=("$v"); done <<< "$VERSIONS_STR"
 else
   VERSIONS=("$@")
 fi
@@ -58,17 +60,20 @@ cordis_ver_for() {
 
 DEVPKGS=(dsh-host-webserver dsh-llm dsh-settings dsh-system-prompt)
 
-cp package.json package.json.dual-bak
-cp pnpm-lock.yaml pnpm-lock.yaml.dual-bak
 # pnpm add 会把新版本追加进 pnpm-workspace.yaml 的 minimumReleaseAgeExclude——同样要还原，否则每跑一次就污染工作区
-cp pnpm-workspace.yaml pnpm-workspace.yaml.dual-bak
+# 备份放到临时目录而不是仓库内，避免被 SIGKILL 等无法触发 trap 的情况留下 *.dual-bak 未跟踪文件。
+BAK="$(mktemp -d "${TMPDIR:-/tmp}/dsh-typecheck-dual-XXXXXX")"
+cp package.json pnpm-lock.yaml pnpm-workspace.yaml "$BAK/"
 restore() {
-  mv package.json.dual-bak package.json
-  mv pnpm-lock.yaml.dual-bak pnpm-lock.yaml
-  mv pnpm-workspace.yaml.dual-bak pnpm-workspace.yaml
+  cp "$BAK/package.json" package.json
+  cp "$BAK/pnpm-lock.yaml" pnpm-lock.yaml
+  cp "$BAK/pnpm-workspace.yaml" pnpm-workspace.yaml
+  rm -rf "$BAK"
   pnpm install --no-frozen-lockfile >/dev/null 2>&1 || true
 }
 trap restore EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 overall=0
 for v in "${VERSIONS[@]}"; do

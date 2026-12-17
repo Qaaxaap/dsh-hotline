@@ -12,7 +12,7 @@
  */
 import { chromium, _electron as electron } from 'playwright-core'
 import { createRequire } from 'node:module'
-import { existsSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { existsSync, rmSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -63,8 +63,11 @@ const wav = Buffer.alloc(44 + pcm.length * 2)
 wav.write('RIFF', 0); wav.writeUInt32LE(36 + pcm.length * 2, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16)
 wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(SR, 24); wav.writeUInt32LE(SR * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34)
 wav.write('data', 36); wav.writeUInt32LE(pcm.length * 2, 40); Buffer.from(pcm.buffer).copy(wav, 44)
-const wavPath = join(mkdtempSync(join(tmpdir(), 'dshvm-voice-')), 'speech.wav')
+const wavDir = mkdtempSync(join(tmpdir(), 'dshvm-voice-'))
+const wavPath = join(wavDir, 'speech.wav')
 writeFileSync(wavPath, wav)
+// 本脚本以 process.exit 结束（含失败路径），在 exit 钩子里回收临时 wav 目录。
+process.on('exit', () => rmSync(wavDir, { recursive: true, force: true }))
 ok(`合成测试语音 ${(pcm.length / SR).toFixed(1)}s（VITS，16k mono）`)
 
 // 2) 启动浏览器（Chromium 或桌面端外壳），麦克风 = 该 wav 循环

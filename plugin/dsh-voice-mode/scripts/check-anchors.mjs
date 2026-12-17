@@ -2,7 +2,7 @@
 /**
  * 锚点健康检查（防回归 I-2）。
  * 读取 package.json 的 dsh.client.inject 锚点，逐一校验这些锚点包在「目标 dsh 版本线」
- * 上是否存在（默认 0.1.1-rc.2 与 0.1.2-alpha.4）。
+ * 上是否存在（默认值见 DEFAULT_TARGETS，与 verify-dual.sh 的现行矩阵保持一致）。
  *
  * 目的：dsh 每次 minor 升级都可能删/改客户端锚点包（0.1.1→0.1.2 已删 dsh-client-runtime、
  * 降级 dsh-client-ui-slots；0.2.3 线起 dsh-client-ui-settings-plugins 停发）。升级 dsh 前先跑本脚本，
@@ -13,7 +13,7 @@
  *
  * 用法：
  *   node scripts/check-anchors.mjs [目标版本...]
- *   （默认检查 0.1.1-rc.2 与 0.1.2-alpha.4；也可显式传版本，如 node scripts/check-anchors.mjs 0.1.3-rc.0）
+ *   （不传版本时检查 DEFAULT_TARGETS；也可显式传版本，如 node scripts/check-anchors.mjs 0.1.3-rc.0）
  *
  * ── 实现说明（2026-09-02 改）──
  * 初版用 `execFileSync('npm', ['view', ...])` 查询。该写法在 **Windows 上必然失败**：

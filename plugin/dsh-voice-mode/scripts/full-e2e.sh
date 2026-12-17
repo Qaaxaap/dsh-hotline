@@ -19,7 +19,7 @@ set -euo pipefail
 BIN="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 PORT="${2:-3141}"
 PROMPT="${PROMPT:-请用中文简短回复：你好。}"
-COOKIE_FILE="$(mktemp /tmp/vm-e2e-cookies-XXXXXX.txt)"
+COOKIE_FILE=""
 [ -f "$BIN" ] || { echo "✗ dsh 核心不存在: $BIN"; exit 2; }
 
 # --- 端口预检：被占则明确报错（避免 boot 后 curl 连接失败的 confusing 现象）---
@@ -67,9 +67,12 @@ cleanup() {
   if [ -n "$NODE_PID" ]; then
     kill -- "-$NODE_PID" 2>/dev/null || kill "$NODE_PID" 2>/dev/null || true
   fi
-  rm -rf "$WORK" "$COOKIE_FILE"
+  rm -rf "$WORK"
+  if [ -n "$COOKIE_FILE" ]; then rm -f "$COOKIE_FILE"; fi
 }
 trap cleanup EXIT
+# cookie 文件在 trap 注册后再创建，避免参数校验失败时在 /tmp 留下无人清理的空文件。
+COOKIE_FILE="$(mktemp "${TMPDIR:-/tmp}/vm-e2e-cookies-XXXXXX.txt")"
 
 echo "== full-e2e: dsh 核心=$BIN 端口=$PORT =="
 echo "   DSH_HOME=$DSH_HOME"
@@ -149,7 +152,9 @@ echo "== boot dsh 核心（port $PORT）=="
 # DSHVM_TTS_DOWN=1：负面路径——预加载夹具让 Edge TTS 域名一律连接失败，验证「云端朗读整体不可用」时用户能看到可行动提示
 #（此模式下不要求朗读帧；只要求语音闭环里的失败提示断言通过）。
 if [ -n "${DSHVM_TTS_DOWN:-}" ]; then
-  export NODE_OPTIONS="--require $(cd "$(dirname "$0")" && pwd)/fixtures/block-edge-tts.cjs ${NODE_OPTIONS:-}"
+  BLOCK_EDGE="$(cd "$(dirname "$0")" && pwd)/fixtures/block-edge-tts.cjs"
+  NODE_OPTIONS="--require $BLOCK_EDGE ${NODE_OPTIONS:-}"
+  export NODE_OPTIONS
   echo "   [tts-down] 已预加载 block-edge-tts 夹具（NODE_OPTIONS）"
 fi
 DSH_HOME="$DSH_HOME" $(command -v setsid) node "$BIN" ${BOOT_ARGS:-web --port "$PORT" --host 127.0.0.1 --no-open} >"$BOOTLOG" 2>&1 &
@@ -157,7 +162,7 @@ NODE_PID=$!
 
 URL=""
 for _ in $(seq 1 60); do
-  URL=$(grep -oE "http://127\.0\.0\.1:$PORT[^ ]*" "$BOOTLOG" 2>/dev/null | head -1 || true)
+  URL=$(grep -oE "http://127\.0\.0\.1:${PORT}[^ ]*" "$BOOTLOG" 2>/dev/null | head -1 || true)
   [ -n "$URL" ] && break
   if ! kill -0 "$NODE_PID" 2>/dev/null; then
     echo "✗ dsh 启动即退出"; tail -30 "$BOOTLOG"; exit 1
