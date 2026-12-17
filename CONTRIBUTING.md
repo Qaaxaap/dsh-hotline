@@ -12,7 +12,49 @@
 
 ## 本地开发
 
-开发测试使用 Node.js 22.18 或以上的 22.x 版本和 pnpm 11；esbuild 0.28 的 macOS 构建环境要求 macOS 12 或以上。发布包的运行时支持范围以包声明为准；开发测试直接加载 TypeScript，需要较新的 Node.js。
+项目提供 Nix devShell、direnv、Just 任务和 Git 钩子。开发测试使用 Node.js 22.18 或以上的 22.x 版本和 pnpm 11；esbuild 0.28 的 macOS 构建环境要求 macOS 12 或以上。发布包的运行时支持范围以包声明为准；开发测试直接加载 TypeScript，需要较新的 Node.js。
+
+### 进入开发环境
+
+仓库根目录提供 [flake.nix](flake.nix) 与 [.envrc](.envrc)。有 Nix 时，任选一种方式进入环境。
+
+```bash
+nix develop
+```
+
+或者用 direnv 加载 `.envrc`。`use flake` 需要支持 flakes 的 Nix；direnv 没有内置该命令时，可配合 nix-direnv。
+
+```bash
+direnv allow
+```
+
+devShell 提供 Node.js 22、pnpm 11、Just、Git、direnv 和 shellcheck。进入环境后运行以下命令，按锁文件安装依赖并启用钩子。
+
+```bash
+just setup
+```
+
+常用任务如下。完整任务列表可用 `just --list` 查看。
+
+```bash
+just build
+just typecheck
+just test
+just check
+```
+
+`just check` 运行快速检查、`lib/` 漂移检查、类型检查、构建和单元测试，会重建 `lib/`。`just test` 需要先构建。涉及宿主兼容或安装包时，运行 `just check-anchors`、`just check-engines` 和 `just verify-install`。没有 Nix 的环境仍可直接使用 Node.js 和 pnpm，见下。
+
+### Git 钩子
+
+`just hooks` 将仓库的 `core.hooksPath` 设为 `.githooks`。进入 devShell 时，如果尚未配置 `core.hooksPath`，也会自动启用。钩子分两级。
+
+- `pre-commit`：检查暂存区空白错误，并运行文档锚点、根 manifest、第三方声明版本和发布声明同步检查。
+- `pre-push`：运行快速检查、`lib/` 漂移检查和类型检查；不重建 `lib/`。
+
+钩子优先使用当前环境中的 Just、Node 和 pnpm；缺少这些命令时，会尝试通过 `nix develop` 运行。没有 Just 或 Nix 时，提交会被阻止。钩子通过时只打印一行结果；设置 `HOTLINE_HOOK_VERBOSE=1` 可以查看完整输出。不要用 `--no-verify` 绕过失败检查；确需跳过时，在 PR 中说明原因。
+
+### 直接使用 pnpm
 
 从仓库根目录进入插件目录，按锁文件安装并检查已有产物。
 

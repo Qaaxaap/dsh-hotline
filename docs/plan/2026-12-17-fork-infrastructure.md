@@ -37,3 +37,12 @@ release.yml 目前由 push tag v* 或 workflow_dispatch 触发，发布步骤仍
 3. 后续语音改造（DeepSeek 云端 ASR/TTS、小型本地唤醒模型、浏览器失焦监听与文档重写）会新增或调整设置键、宿主服务依赖和代码路径；应在改名后一次性更新配置 schema、测试和文档，避免两次迁移。
 4. 改名后运行完整 CI 门禁；check-doc-anchors 需基于新文件和新行号重新核对，基线文件只能在确认无欠账后更新。
 5. 仓库层面：确认 fork 的 Issues 与私密漏洞报告设置（当前 API 显示 Issues 关闭），再依赖 .github/ISSUE_TEMPLATE 和 SECURITY 中的报告入口。
+
+## 本地开发基建（2026-12-17 补充）
+
+已补充以下维护者共用设施，用法见 [CONTRIBUTING.md](../../CONTRIBUTING.md)：
+
+- Nix devShell（[flake.nix](../../flake.nix) 与 `flake.lock`）：提供 Node.js 22、pnpm 11、Just、Git、direnv 和 shellcheck；用 `nix develop` 进入，或由 direnv 加载 `.envrc`。
+- [justfile](../../justfile)：安装、构建、类型检查、测试、快速检查、联网检查、安装形态验证和 Git 钩子入口。
+- `.githooks/`：`pre-commit` 运行快速检查，`pre-push` 运行快速检查、`lib/` 漂移检查和类型检查；`just hooks` 或 devShell 配置 `core.hooksPath`。
+- `flake.lock` 由 Nix 生成的锁文件

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+hook="${1:?missing hook name}"
+
+cd "$(git rev-parse --show-toplevel)"
+
+run_hook() {
+  if command -v just >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v pnpm >/dev/null 2>&1; then
+    just "$hook"
+  elif command -v nix >/dev/null 2>&1; then
+    nix develop --command just "$hook"
+  else
+    echo "Hotline: Git 钩子需要项目的开发环境。请先运行 'nix develop' 或启用 direnv，再重试。" >&2
+    return 1
+  fi
+}
+
+if [ "${HOTLINE_HOOK_VERBOSE:-0}" = "1" ]; then
+  run_hook
+  exit $?
+fi
+
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+
+if run_hook >"$log" 2>&1; then
+  echo "✓ $hook 检查通过"
+else
+  status=$?
+  cat "$log" >&2
+  exit "$status"
+fi

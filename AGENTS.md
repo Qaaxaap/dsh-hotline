@@ -26,6 +26,7 @@ Hotline 为 DeepSeek Harness（DSH）的当前会话提供语音入口：review 
 - [cordis.patch.yml](plugin/dsh-voice-mode/cordis.patch.yml)：DSH 插件行配置。
 - `docs/`：上游设计记录、ADR、QA、兼容记录，以及 Hotline 计划。`docs/plan/` 存放当前计划。
 - 根目录：[package.json](package.json)、README、贡献指南、许可证、`test/` 和 `.github/workflows/`。
+- 本地开发基建：[flake.nix](flake.nix) 与 [flake.lock](flake.lock) 提供 Nix devShell，[.envrc](.envrc) 供 direnv 加载，[justfile](justfile) 定义常用任务，[.githooks/](.githooks/) 存放 Git 钩子。
 - [CONTEXT.md](CONTEXT.md) 与 [docs/CONTEXT.md](docs/CONTEXT.md) 记录基线架构和历史索引。Hotline 改造后的目标以计划为准。
 
 ## 计划中的改造
@@ -42,21 +43,20 @@ Hotline 为 DeepSeek Harness（DSH）的当前会话提供语音入口：review 
 
 ## 开发与验证
 
-环境和完整命令见 [CONTRIBUTING.md](CONTRIBUTING.md)。开发测试使用 Node.js 22.18 或以上的 22.x 版本和 pnpm 11。运行时声明以根目录与插件的包清单为准。常用入口在 `plugin/dsh-voice-mode/` 下执行：
+项目提供 Nix devShell、direnv、Just 任务和 Git 钩子，完整说明见 [CONTRIBUTING.md](CONTRIBUTING.md)。开发测试使用 Node.js 22.18 或以上的 22.x 版本和 pnpm 11。运行时声明以根目录与插件的包清单为准。
+
+进入 devShell 或加载 direnv 后，从仓库根目录运行 Just 任务。首次执行 `just setup`，它会安装依赖并启用钩子；`just check` 运行完整本地检查。
 
 ```bash
-pnpm install --frozen-lockfile
-pnpm run check:lib-drift
-pnpm run build
-pnpm run typecheck
-pnpm test
-pnpm run check:doc-anchors
-pnpm run check:root-manifest
-node scripts/check-notices-versions.mjs
+nix develop    # 或者用 direnv allow 加载 .envrc
+just setup
+just check
 ```
 
-- `lib/` 是入库产物。修改 `src/`、`build.mjs` 或内联依赖后要重建并提交 `lib/` 差异。在执行会覆盖 `lib/` 的构建前先运行 `pnpm run check:lib-drift`，以便发现已有漂移。
-- CI 还运行安装形态、第三方声明版本、`engines` 与已验证矩阵一致性、发布声明同步和依赖审计。联网检查按 CONTRIBUTING 执行。无法运行的检查在 PR 中写明原因。
+- `just check` 覆盖快速检查、`lib/` 漂移、类型检查、构建和单元测试，会重建 `lib/`。`just test` 需要先构建。联网检查和安装形态验证用 `just check-anchors`、`just check-engines`、`just verify-install`。不用 Just 时的命令见 CONTRIBUTING。
+- Nix 配置以 [flake.nix](flake.nix) 和由 Nix 生成的 [flake.lock](flake.lock) 为准。不要手写或手改锁文件；更新时用 `nix flake lock` 或 `nix flake update`，再验证 `nix develop`。
+- `lib/` 是入库产物。修改 `src/`、`build.mjs` 或内联依赖后要重建并提交 `lib/` 差异。在执行会覆盖 `lib/` 的构建前运行 `just check-lib-drift`，以便发现已有漂移。
+- CI 还运行安装形态、第三方声明版本、`engines` 与已验证矩阵一致性、发布声明同步和依赖审计。无法运行的检查在 PR 中写明原因。
 - 涉及真实麦克风、KWS 模型、浏览器后台行为或 DSH 语音服务的改动，需要真机或手工验收记录。真实音频、模型缓存和凭据不要提交。
 - 单元测试用假服务或本地 stub 验证 DSH 语音适配，不调用真实 DeepSeek 付费接口。真实服务只做受控 smoke。
 - 修 bug 先复现，再加能捕获该问题的针对性验证。不要只断言源码里存在某个字符串。
@@ -69,7 +69,7 @@ node scripts/check-notices-versions.mjs
 - 不要增加默认安装负担：新的默认路径不引入大体积模型、重依赖或隐藏下载。新增依赖要说明必要性、许可、体积和下载源。本地 KWS 模型选型要核对许可、来源、大小和 SHA-256。
 - 用户可见文案只通过 [strings.ts](plugin/dsh-voice-mode/src/strings.ts) 词典和现有 i18n 入口维护。host 只发送稳定错误码，由客户端映射文案。日志使用英文。不要新增中文字面量绕过词典，测试会检查这一点。
 - 不记录、打印或提交 API key、录音、转写文本、个人会话和其他敏感信息。涉及付费请求时，不自动重试已提交的请求。不要把可能重复计费的行为放在后台重试里。
-- 不绕过或放宽已有检查，也不把历史基线当成可以新增债务的空间。无法执行的验证和未覆盖的平台要写清楚。
+- 不绕过或放宽已有检查，也不把历史基线当成可以新增债务的空间。不要用 `--no-verify` 跳过 Git 钩子；确需跳过时在 PR 中说明原因。无法执行的验证和未覆盖的平台要写清楚。
 - 临时脚本、下载、录音和调查草稿放在 `.gitignore` 覆盖的目录。不要放进仓库根目录，也不要提交。
 - 多个 agent 并行时，按文件或目录划分写入范围。合并前由负责整合的一方检查完整 diff，并运行相关检查。agent 不推送分支、不打 tag、不触发发布，除非维护者明确授权。
 

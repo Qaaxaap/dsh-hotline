@@ -61,6 +61,7 @@ Review 代码时，你通常知道是哪个 DSH 会话写的。Hotline 的目标
 
 ## 开发与计划
 
+- 本地开发：[CONTRIBUTING.md](CONTRIBUTING.md) 说明 Nix devShell、direnv、Just 任务和 Git 钩子的使用方式。
 - [Hotline 改造计划](docs/plan/2026-12-17-hotline-plan.md)：DeepSeek 云端语音、小型本地 KWS、失焦监听与改造顺序。
 - [上游插件详细说明](plugin/dsh-voice-mode/README.md)：当前基线的完整配置、快捷键与故障排查（上游文档）。
 - [开发者上下文](CONTEXT.md) 与 [文档索引](docs/README.md)：上游代码架构、ADR、测试与兼容矩阵。
