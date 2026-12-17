@@ -144,6 +144,7 @@ await t('onSkip 带连续失败计数：连续失败递增，成功一句后清�
 console.log('C2/C3 客户端结构守卫（防修复被误删）')
 
 const clientSrc = readFileSync(join(here, '..', 'src', 'client.tsx'), 'utf8')
+const engineSrc = readFileSync(join(here, '..', 'src', 'audio-engine.ts'), 'utf8')
 const queueSrc = readFileSync(join(here, '..', 'src', 'tts-queue.ts'), 'utf8')
 const indexSrc = readFileSync(join(here, '..', 'src', 'index.ts'), 'utf8')
 
@@ -162,9 +163,9 @@ await t('C2 坏句丢弃留诊断（tts-drop-sentence）', () => {
 })
 
 await t('C3 入队先 resume AudioContext（push → warm）', () => {
-  const pushIdx = clientSrc.indexOf('push(frame) {')
+  const pushIdx = engineSrc.indexOf('push(frame) {')
   assert.ok(pushIdx > 0, '缺 audio engine push')
-  const head = clientSrc.slice(pushIdx, pushIdx + 400)
+  const head = engineSrc.slice(pushIdx, pushIdx + 400)
   assert.ok(/warm\(\)/.test(head), 'push 未先 warm()/resume——挂起后无声播放会回归')
 })
 
