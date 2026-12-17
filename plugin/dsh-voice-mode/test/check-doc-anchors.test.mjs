@@ -50,6 +50,23 @@ try {
   check('docs/research/old.md', stale, 0, 'research', ['sample.ts:15'])
   // 跨行围栏代码块内的伪锚点不得误报 DRIFT 或 ERROR
   check('docs/rules/fenced.md', '```md\n`sample.ts:15` 的 `anchorValue`\n`sample.ts` 的 `missingSymbol`\n```\n', 0)
+  // 文本输出默认只打印统计和错误；--verbose 才展开调研档案等逐条明细
+  const noisyDoc = join(fixture, 'docs/research/verbose-only.md')
+  mkdirSync(dirname(noisyDoc), { recursive: true })
+  writeFileSync(noisyDoc, stale)
+  const quiet = spawnSync(process.execPath, [join(scripts, 'check-doc-anchors.mjs'), '--root', fixture], {
+    encoding: 'utf8',
+  })
+  assert.equal(quiet.status, 0, quiet.stdout + quiet.stderr)
+  assert.ok(!quiet.stdout.includes('📚'), '默认输出不应展开调研档案明细')
+  assert.ok(!quiet.stdout.includes('verbose-only.md'), '默认输出不应包含调研档案路径')
+  const verbose = spawnSync(process.execPath, [join(scripts, 'check-doc-anchors.mjs'), '--root', fixture, '--verbose'], {
+    encoding: 'utf8',
+  })
+  assert.equal(verbose.status, 0, verbose.stdout + verbose.stderr)
+  assert.ok(verbose.stdout.includes('📚'), '--verbose 应展开调研档案明细')
+  assert.ok(verbose.stdout.includes('verbose-only.md'), '--verbose 应包含调研档案路径')
+  count++
   console.log(`check-doc-anchors：${count} 项通过`)
 } finally {
   rmSync(fixture, { recursive: true, force: true })

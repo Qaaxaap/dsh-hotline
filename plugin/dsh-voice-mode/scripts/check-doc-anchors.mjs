@@ -46,6 +46,9 @@
  * 用法：
  *   node scripts/check-doc-anchors.mjs [--json] [--update-baseline]
  *        [--allow-raise --reason "为什么必须抬高 undecidable 额度"] [--root <仓库根>]
+ *
+ * 文本输出默认只列 ERROR、DRIFT 和统计；加 --verbose 才列出无法判定、历史时点、
+ * 外部路径和调研档案的逐条明细，避免正常运行时把终端滚动缓冲刷满。
  */
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -57,6 +60,7 @@ const pluginRoot = resolve(here, '..')
 
 const argv = process.argv.slice(2)
 const JSON_OUT = argv.includes('--json')
+const VERBOSE = argv.includes('--verbose') || argv.includes('-v')
 const UPDATE_BASELINE = argv.includes('--update-baseline')
 const rootArg = argv.indexOf('--root')
 const ROOT = rootArg >= 0 && argv[rootArg + 1] ? resolve(argv[rootArg + 1]) : resolve(pluginRoot, '..', '..')
@@ -583,10 +587,14 @@ if (JSON_OUT) {
   )
   show('❌ ERROR：锚点真的坏了（文件不存在 / 行号越界 / 符号全文都找不到）', errors, '❌')
   show('⚠️ DRIFT：行号快照已漂移（符号仍有效，待最终 HEAD 稳定后统一回填行号）', drifts, '⚠️')
-  show('🔍 待人工确认：抽不出可判定符号，需人工补符号锚或接受现状', undecidable, '🔍')
-  show('🕘 历史时点：邻近已标历史，行号/文件允许过时（仅列备查）', historical, '🕘')
-  show('🌐 外部路径：非仓库内文件，不参与判定（仅列备查）', external, '🌐')
-  show('📚 调研档案：锚点指向外部项目代码，不参与判定（仅列备查）', research, '📚')
+  if (VERBOSE) {
+    show('🔍 待人工确认：抽不出可判定符号，需人工补符号锚或接受现状', undecidable, '🔍')
+    show('🕘 历史时点：邻近已标历史，行号/文件允许过时（仅列备查）', historical, '🕘')
+    show('🌐 外部路径：非仓库内文件，不参与判定（仅列备查）', external, '🌐')
+    show('📚 调研档案：锚点指向外部项目代码，不参与判定（仅列备查）', research, '📚')
+  } else if (undecidable.length || historical.length || external.length || research.length) {
+    console.log('\n明细默认省略；需要时加 --verbose。')
+  }
 }
 
 const baselinePath = join(here, 'doc-anchors-baseline.json')

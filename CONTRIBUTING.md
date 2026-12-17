@@ -45,6 +45,8 @@ just check
 
 `just check` 运行快速检查、`lib/` 漂移检查、类型检查、构建和单元测试，会重建 `lib/`。`just test` 需要先构建。涉及宿主兼容或安装包时，运行 `just check-anchors`、`just check-engines` 和 `just verify-install`。没有 Nix 的环境仍可直接使用 Node.js 和 pnpm，见下。
 
+`just test` 和 `pnpm test` 使用 Node 内置测试运行器并行执行测试文件。未设置 `DSH_TEST_JOBS` 时，并发数沿用 Node 的默认值 `os.availableParallelism() - 1`；用 `DSH_TEST_JOBS` 可显式覆盖。设置 `DSH_TEST_VERBOSE=1` 可查看完整测试输出。通过时只打印汇总，失败时打印完整输出。
+
 ### Git 钩子
 
 `just hooks` 将仓库的 `core.hooksPath` 设为 `.githooks`。进入 devShell 时，如果尚未配置 `core.hooksPath`，也会自动启用。钩子分两级。
@@ -75,6 +77,8 @@ pnpm run check:doc-anchors
 pnpm run check:root-manifest
 node scripts/check-notices-versions.mjs
 ```
+
+`pnpm run check:doc-anchors` 默认只打印统计和错误。需要查看无法判定、历史时点、外部路径和调研档案的逐条明细时，在插件目录运行 `node scripts/check-doc-anchors.mjs --verbose`。
 
 涉及宿主兼容或安装包时，还可执行以下联网检查。
 

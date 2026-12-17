@@ -18,7 +18,7 @@ build:
 typecheck:
     cd {{plugin}} && pnpm run typecheck
 
-# 运行单元测试（测试前需要构建；just check 会先构建）
+# 运行单元测试（Node 内置运行器并发；测试前需要构建；just check 会先构建）
 test:
     cd {{plugin}} && pnpm test
 

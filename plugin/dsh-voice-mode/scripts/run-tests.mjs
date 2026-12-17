@@ -1,32 +1,69 @@
 import { readFileSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
-import { constants } from 'node:os'
-
-const files = readFileSync(new URL('./test-files.txt', import.meta.url), 'utf8').split(/\r?\n/).filter(Boolean)
-if (!files.length) throw new Error('测试清单为空')
+import { spawn } from 'node:child_process'
+import { availableParallelism } from 'node:os'
+import { fileURLToPath } from 'node:url'
 
 /**
- * 顺序执行清单里的测试文件。
+ * 用 Node 内置测试运行器执行清单里的测试文件。
  *
- * 2026-11-19 改：**首败不再中断**。原实现 break 掉，一次 CI 只暴露一个失败，
- * 修完再跑又冒出下一个（本项目实际为此多耗多轮）。现在全部跑完再统一汇总：
- * 一次就能看到所有红项；退出码仍非 0（取第一个失败的码），CI 语义不变。
+ * 旧实现逐文件 spawnSync，123 个文件串行约 2 分钟；绝大部分时间在等测试里的
+ * 真实计时器，CPU 只用了约 35 秒。Node 22 的 `node --test` 自带并发文件调度、
+ * 子进程隔离与失败汇总，这里只负责读取清单和补充输出策略：
+ * - 通过时只打印汇总；失败时打印 Node 的完整输出，方便定位。
+ * - 不设 DSH_TEST_JOBS 时沿用 Node 的默认并发（os.availableParallelism() - 1）；
+ *   DSH_TEST_JOBS 可显式覆盖；DSH_TEST_VERBOSE=1 时实时输出全部日志。
  */
-const failures = []
-for (const [index, file] of files.entries()) {
-  const args = index === files.length - 1 ? process.argv.slice(2) : []
-  const result = spawnSync(process.execPath, [file, ...args], { stdio: 'inherit' })
-  if (result.status !== 0) {
-    const code = result.status ?? (result.signal ? 128 + constants.signals[result.signal] : 1)
-    console.error(`测试失败：${file}${result.error ? ` (${result.error.message})` : ''}`)
-    failures.push({ file, code })
+const pluginRoot = fileURLToPath(new URL('..', import.meta.url))
+const files = readFileSync(new URL('./test-files.txt', import.meta.url), 'utf8')
+  .split(/\r?\n/)
+  .filter(Boolean)
+if (!files.length) throw new Error('测试清单为空')
+
+const rawJobs = process.env.DSH_TEST_JOBS
+let jobs = null
+if (rawJobs !== undefined) {
+  jobs = Number(rawJobs)
+  if (!Number.isInteger(jobs) || jobs < 1) {
+    console.error(`DSH_TEST_JOBS 必须是正整数，收到：${rawJobs}`)
+    process.exit(2)
   }
 }
 
-if (failures.length > 0) {
-  console.error(`\n汇总：${failures.length}/${files.length} 个测试文件失败`)
-  for (const f of failures) console.error(`  ✗ ${f.file}（exit ${f.code}）`)
-  process.exitCode = failures[0].code
-} else {
-  console.log(`\n汇总：全部 ${files.length} 个测试文件通过`)
+const verbose = process.env.DSH_TEST_VERBOSE === '1'
+const startedAt = Date.now()
+const effectiveJobs = jobs ?? Math.max(1, availableParallelism() - 1)
+const runnerArgs = ['--test', '--test-reporter=spec']
+if (jobs !== null) runnerArgs.push(`--test-concurrency=${jobs}`)
+runnerArgs.push(...files)
+
+console.log(`运行 ${files.length} 个测试文件（Node 内置测试运行器，并发 ${effectiveJobs}）`)
+
+const child = spawn(process.execPath, runnerArgs, {
+  cwd: pluginRoot,
+  stdio: verbose ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+})
+
+let output = ''
+if (!verbose) {
+  child.stdout.on('data', (chunk) => { output += chunk })
+  child.stderr.on('data', (chunk) => { output += chunk })
 }
+
+child.on('error', (error) => {
+  console.error(`无法启动 Node 测试运行器：${error.message}`)
+  process.exitCode = 1
+})
+
+child.on('close', (code, signal) => {
+  const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1)
+  if (code === 0) {
+    console.log(`\n汇总：${files.length} 个测试文件全部通过（${elapsed}s）`)
+    return
+  }
+  if (!verbose) {
+    process.stderr.write(output.endsWith('\n') ? output : `${output}\n`)
+  }
+  const exitCode = code ?? (signal ? 128 : 1)
+  console.error(`\n汇总：测试失败（${elapsed}s），退出码 ${exitCode}`)
+  process.exitCode = exitCode
+})
