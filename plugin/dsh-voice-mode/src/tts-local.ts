@@ -297,7 +297,19 @@ export function createSherpaLocalEngine(options: LocalEngineOptions): TtsEngine 
         resolve: (r) => (clearTimeout(timer), resolve(r)),
         reject: (e) => (clearTimeout(timer), reject(e)),
       })
-      child.send({ id, ...msg })
+      try {
+        child.send({ id, ...msg })
+      } catch (e) {
+        // IPC 通道可能恰在 send 时关闭（子进程退出/被杀）。若不在此清理，pending 条目与
+        // 120s 超时定时器会残留，定时器到期后还会对（可能已重建的）当前子进程调用
+        // respawnChild()——误杀新子进程。同步 send 失败按传输失败处理：清 pending/timer、
+        // reject，并走与超时同一条重建路径（close 消息除外）。
+        if (pending.delete(id)) {
+          clearTimeout(timer)
+          if (msg.type !== 'close') void respawnChild()
+          reject(e instanceof Error ? e : new Error(String(e)))
+        }
+      }
     })
 
   /** 只打回「属于该子进程」的在途请求：旧子进程的迟到 exit 不得误伤新子进程刚发出的 init/synth

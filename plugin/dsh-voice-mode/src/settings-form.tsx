@@ -2069,7 +2069,7 @@ function useHostPresets(): { presets: Record<string, HostPreset> | null; reload:
   const [nonce, setNonce] = useState(0)
   useEffect(() => {
     let alive = true
-    void fetch(location.origin + BASE_PATH + '/presets')
+    void fetch(location.origin + BASE_PATH + '/presets', { signal: AbortSignal.timeout(8000) })
       .then((res) => (res.ok ? (res.json() as Promise<{ presets?: Record<string, HostPreset> }>) : null))
       .then((data) => {
         if (alive && data?.presets) setPresets(data.presets)
@@ -2718,7 +2718,7 @@ export function VoiceSettingsCard({
   useEffect(() => {
     if (engine !== 'edge') return
     let alive = true
-    void fetch(location.origin + BASE_PATH + '/voices')
+    void fetch(location.origin + BASE_PATH + '/voices', { signal: AbortSignal.timeout(35000) })
       .then((res) => (res.ok ? (res.json() as Promise<{ voices?: EdgeRawVoice[] }>) : null))
       .then((data) => {
         if (alive && Array.isArray(data?.voices) && data.voices.length > 0) setEdgeRaw(data.voices)

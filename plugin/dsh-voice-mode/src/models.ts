@@ -145,6 +145,71 @@ function makeIdleWatch(ac: AbortController, ms: number): { kick: () => void; sto
 }
 
 /**
+ * 把 fetch 响应体流入 .part 文件（单文件下载与模型树下载共用一份实现）。
+ *
+ * 语义与两处历史内联实现一致：背压等待 drain、读/写错误时 abort 共用 controller 并取消
+ * reader、reject 向上传递；调用方负责 idle 看门狗、完成后的 SHA 校验/rename 与失败清理。
+ * 返回本次新写入的字节数。
+ */
+async function pumpBodyToFile(opts: {
+  body: ReadableStream<Uint8Array>
+  partPath: string
+  append: boolean
+  ac: AbortController
+  onChunk: () => void
+  onBytes?: (written: number) => void
+}): Promise<number> {
+  const { body, partPath, append, ac, onChunk, onBytes } = opts
+  const reader = body.getReader()
+  const sink = createWriteStream(partPath, append ? { flags: 'a' } : {})
+  let written = 0
+  let failed = false
+  let wakeDrain: (() => void) | null = null
+  await new Promise<void>((resolve, reject) => {
+    sink.on('error', (e) => {
+      if (failed) return
+      failed = true
+      ac.abort(e)
+      wakeDrain?.()
+      wakeDrain = null
+      void reader.cancel(e).catch(() => undefined)
+      reject(e)
+    })
+    sink.on('finish', () => resolve())
+    void (async () => {
+      try {
+        for (;;) {
+          if (failed) return
+          const { done, value } = await reader.read()
+          if (done || failed) break
+          onChunk()
+          written += value.byteLength
+          if (!sink.write(value)) {
+            await new Promise<void>((r) => {
+              if (failed) { r(); return }
+              wakeDrain = r
+              sink.once('drain', () => { wakeDrain = null; r() })
+            })
+            if (failed) return
+            onChunk()
+          }
+          onBytes?.(written)
+        }
+        if (!failed) sink.end()
+      } catch (e) {
+        if (!failed) {
+          failed = true
+          sink.destroy(e as Error)
+          void reader.cancel(e).catch(() => undefined)
+          reject(e as Error)
+        }
+      }
+    })()
+  })
+  return written
+}
+
+/**
  * 带「仅响应头阶段」超时的 fetch：超时只在上游不吐响应头时触发；
  * 头一旦到达即解除超时，body 可慢速流式传输（慢网合法续传不被误杀）。
  */
@@ -266,56 +331,20 @@ async function downloadVerified(opts: {
   const total = Number(res.headers.get('content-length') ?? 0) + resume
   const src = res.body
   if (!src) return false
-  const sink = createWriteStream(partPath, resume > 0 ? { flags: 'a' } : {})
-  const reader = src.getReader()
-  let received = resume
-  await new Promise<void>((resolve, reject) => {
-    let failed = false
-    let wakeDrain: (() => void) | null = null
-    sink.on('error', (e) => {
-      if (failed) return
-      failed = true
-      ac.abort(e)
-      wakeDrain?.()
-      wakeDrain = null
-      void reader.cancel(e).catch(() => undefined)
-      reject(e)
-    })
-    sink.on('finish', () => resolve())
-    void (async () => {
-      try {
-        for (;;) {
-          if (failed) return
-          const { done, value } = await reader.read()
-          if (done || failed) break
-          idle.kick() // I-2：收到字节即重置
-          received += value.byteLength
-          if (!sink.write(value)) {
-            await new Promise<void>((r) => {
-              if (failed) { r(); return }
-              wakeDrain = r
-              sink.once('drain', () => { wakeDrain = null; r() })
-            })
-            if (failed) return
-            idle.kick()
-          }
-          if (total > 0) {
-            broadcast('asr-progress', {
-              file: spec.file,
-              percent: Math.min(100, Math.round((received / total) * 100)),
-            })
-          }
-        }
-        if (!failed) sink.end()
-      } catch (e) {
-        if (!failed) {
-          failed = true
-          sink.destroy(e as Error)
-          void reader.cancel(e).catch(() => undefined)
-          reject(e)
-        }
+  await pumpBodyToFile({
+    body: src,
+    partPath,
+    append: resume > 0,
+    ac,
+    onChunk: () => idle.kick(), // I-2：收到字节即重置
+    onBytes: (written) => {
+      if (total > 0) {
+        broadcast('asr-progress', {
+          file: spec.file,
+          percent: Math.min(100, Math.round(((resume + written) / total) * 100)),
+        })
       }
-    })()
+    },
   })
   // 完整性校验：不匹配即弃（换下一个上游）。
   idle.stop()
@@ -473,51 +502,14 @@ export async function ensureModelTree(opts: {
             continue
           }
           idle.kick()
-          const reader = res.body?.getReader()
-          if (!reader) continue
-          const sink = createWriteStream(partPath)
-          let size = 0
-          await new Promise<void>((resolve, reject) => {
-            let failed = false
-            let wakeDrain: (() => void) | null = null
-            sink.on('error', (e) => {
-              if (failed) return
-              failed = true
-              ac.abort(e)
-              wakeDrain?.()
-              wakeDrain = null
-              void reader.cancel(e).catch(() => undefined)
-              reject(e)
-            })
-            sink.on('finish', resolve)
-            void (async () => {
-              try {
-                for (;;) {
-                  if (failed) return
-                  const r = await reader.read()
-                  if (r.done || failed) break
-                  idle.kick()
-                  size += r.value.byteLength
-                  if (!sink.write(r.value)) {
-                    await new Promise<void>((r2) => {
-                      if (failed) { r2(); return }
-                      wakeDrain = r2
-                      sink.once('drain', () => { wakeDrain = null; r2() })
-                    })
-                    if (failed) return
-                    idle.kick()
-                  }
-                }
-                if (!failed) sink.end()
-              } catch (e) {
-                if (!failed) {
-                  failed = true
-                  sink.destroy(e as Error)
-                  void reader.cancel(e).catch(() => undefined)
-                  reject(e as Error)
-                }
-              }
-            })()
+          const body = res.body
+          if (!body) continue
+          const size = await pumpBodyToFile({
+            body,
+            partPath,
+            append: false,
+            ac,
+            onChunk: () => idle.kick(),
           })
           if (size > 0) {
             await rename(partPath, localPath)
