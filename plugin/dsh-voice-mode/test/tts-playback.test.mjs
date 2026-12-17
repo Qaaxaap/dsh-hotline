@@ -94,7 +94,9 @@ await t('丢句不阻塞队列：后续句子正常出帧（data+final）', asyn
   const engine = makeStubEngine(['会失败的句子'])
   const skipped = []
   const frames = []
-  const q = new TtsQueue({ engine, onError: () => {}, onSkip: (_sid, text) => skipped.push(text) })
+  // 本用例只验「失败句被跳过、后续句照常出帧」，不验 3 次重试等待；
+  // synthBudgetMs 调小让重试立即放弃，省掉 400+800ms 真实等待（重试次数由本文件其他用例锁定）。
+  const q = new TtsQueue({ engine, onError: () => {}, onSkip: (_sid, text) => skipped.push(text), synthBudgetMs: 10 })
   q.subscribe((f) => frames.push(f))
   q.enqueue('s1', '会失败的句子')
   assert.ok(await waitFor(() => skipped.length === 1), 'onSkip 未触发')
@@ -123,7 +125,8 @@ await t('onSkip 带连续失败计数：连续失败递增，成功一句后清�
   const engine = makeStubEngine(['坏1', '坏2', '坏3', '坏4'])
   const streaks = []
   const frames = []
-  const q = new TtsQueue({ engine, onError: () => {}, onSkip: (_sid, _text, streak) => streaks.push(streak) })
+  // 连败计数只看「跳过」事件序列，与单句重试等待无关；小预算让 4 个失败句立即跳过。
+  const q = new TtsQueue({ engine, onError: () => {}, onSkip: (_sid, _text, streak) => streaks.push(streak), synthBudgetMs: 10 })
   q.subscribe((f) => frames.push(f))
   q.enqueue('s1', '坏1')
   q.enqueue('s1', '坏2')

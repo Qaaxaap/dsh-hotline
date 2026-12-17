@@ -1,12 +1,12 @@
 /**
  * 冒烟资源边界回归：不启动真实 dsh，不联网。
- * 不在 npm test 链内：仅适用于 Linux，并断言 smoke-runtime.sh 的 systemd scope
- * 资源隔离与强制回收合同；当前脚本尚不具备这些实现，macOS 会明确跳过。
- * 本测试以桩替代 systemd-run，不要求真实 systemd 服务；保留断言，待对应实现恢复后验收。
+ * 在 npm test 链内（自动发现）；仅适用于 Linux，非 Linux 打印跳过信息后退出 0。
+ * 断言 smoke-runtime.sh 的 systemd scope 资源隔离、强制回收与 EXIT 清理合同。
+ * 本测试以桩替代 systemd-run，不要求真实 systemd 服务。
  * 手动运行（插件目录）：node test/smoke-runtime.test.mjs [待验证的 smoke-runtime.sh 路径]
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -38,7 +38,11 @@ case "$1" in
 esac
 echo "$BASHPID" > "$HOST_PID_FILE"
 trap '' TERM
-echo 'http://127.0.0.1:3155/'
+if [ -n "\${TOKEN:-}" ]; then
+  echo "http://127.0.0.1:3155/?token=$TOKEN"
+else
+  echo 'http://127.0.0.1:3155/'
+fi
 while :; do sleep 1; done`)
 stub('curl', `
 [[ "$*" == *"--max-time"* ]] || exit 8
@@ -50,6 +54,8 @@ esac`)
 const env = {
   ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: join(dir, 'tmp'),
   TRACE: join(dir, 'scope.args'), HOST_PID_FILE: join(dir, 'host.pid'),
+  // 桩宿主故意忽略 TERM，验证强制回收；宽限设 0 避免每轮白等 5s（默认 5s 的语义不变）。
+  DSHVM_STOP_GRACE_SECS: '0',
 }
 const run = (extra = {}) => spawnSync('bash', [resolve(script), join(dir, 'core.js'), '3155'], {
   cwd: dir, env: { ...env, ...extra }, encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL',
@@ -72,7 +78,17 @@ try {
   hostPid = Number(readFileSync(env.HOST_PID_FILE, 'utf8'))
   assert.notEqual(failed.status, 0, '请求超时不能报告通过')
   assert.equal(alive(hostPid), false, '失败退出也必须回收宿主')
-  console.log('✓ scope 隔离、失败码传递、请求时限、强制回收通过')
+  // token 鉴权路径会创建 cookie jar；它和 WORK 目录都必须由 EXIT trap 清理（不能再被覆盖）。
+  const token = run({ TOKEN: 'test-token' })
+  hostPid = Number(readFileSync(env.HOST_PID_FILE, 'utf8'))
+  assert.equal(token.status, 0, token.stdout + token.stderr)
+  assert.equal(alive(hostPid), false, '带 token 的宿主退出后也必须被回收')
+  assert.deepEqual(
+    readdirSync(join(dir, 'tmp')),
+    [],
+    '退出后应清理 cookie jar 与 WORK 临时目录（EXIT trap 不得被覆盖）',
+  )
+  console.log('✓ scope 隔离、失败码传递、请求时限、强制回收、token 路径清理通过')
 } finally {
   if (hostPid && alive(hostPid)) process.kill(hostPid, 'SIGKILL')
   // 旧实现红灯验证失败时也清理夹具宿主。

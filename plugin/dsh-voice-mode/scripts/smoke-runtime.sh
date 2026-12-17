@@ -7,6 +7,7 @@
 #   dsh-core-bin.js：目标 dsh 的 lib/bin.js 绝对路径（0.1.1 与 0.1.2 各自准备一份）。
 #   port：默认 3120（避免与线上 3018 冲突）。
 #   DSHVM_SHOT=<目录>：客户端冒烟时把右键菜单截图存到该目录（人工核对视觉）。
+#   DSHVM_STOP_GRACE_SECS=<秒>：清理宿主时 TERM 后等待的宽限，默认 5；测试可设 0/1 缩短等待。
 set -euo pipefail
 
 # 配置目录隔离不隔离内存：从生产 dsh 启动时，把测试移入独立且有时限的 cgroup。
@@ -20,6 +21,11 @@ fi
 BIN="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 PORT="${2:-3120}"
 [ -f "$BIN" ] || { echo "✗ dsh 核心不存在: $BIN"; exit 2; }
+# 清理时先发 TERM，宽限期结束仍存活则 KILL。默认 5s 保持不变；测试用 0/1 秒避免白等。
+STOP_GRACE_SECS="${DSHVM_STOP_GRACE_SECS:-5}"
+case "$STOP_GRACE_SECS" in
+  ''|*[!0-9]*) echo "✗ DSHVM_STOP_GRACE_SECS 必须是非负整数，收到：$STOP_GRACE_SECS" >&2; exit 2 ;;
+esac
 
 # 插件来源：默认 link 本仓库；DSHVM_SPEC=0.7.17（或 npm tarball 路径）则按「别人全新安装」的方式装发布包验证。
 # 链接路径必须是原生格式：Git Bash/MSYS 下 $PWD 是 /c/... 形式，pnpm 在 Windows 上
@@ -33,17 +39,21 @@ WORK=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/dsh-smoke-XXXXXX")" && pwd -P)
 DSH_HOME="$WORK/home"
 BOOTLOG="$WORK/boot.log"
 NODE_PID=""
+COOKIE_JAR=""
 
 cleanup() {
   if [ -n "$NODE_PID" ]; then
     kill "$NODE_PID" 2>/dev/null || true
-    for _ in 1 2 3 4 5; do
+    waited=0
+    while [ "$waited" -lt "$STOP_GRACE_SECS" ]; do
       kill -0 "$NODE_PID" 2>/dev/null || break
       sleep 1
+      waited=$((waited + 1))
     done
     kill -KILL "$NODE_PID" 2>/dev/null || true
     wait "$NODE_PID" 2>/dev/null || true
   fi
+  if [ -n "$COOKIE_JAR" ]; then rm -f "$COOKIE_JAR"; fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -130,7 +140,7 @@ NODE_PID=$!
 # 等 URL（最多 60s）
 URL=""
 for _ in $(seq 1 60); do
-  URL=$(grep -oE "http://127\.0\.0\.1:$PORT[^ ]*" "$BOOTLOG" 2>/dev/null | head -1 || true)
+  URL=$(grep -oE "http://127\.0\.0\.1:${PORT}[^ ]*" "$BOOTLOG" 2>/dev/null | head -1 || true)
   [ -n "$URL" ] && break
   if ! kill -0 "$NODE_PID" 2>/dev/null; then
     echo "✗ dsh 启动即退出"; tail -20 "$BOOTLOG"; exit 1
@@ -142,11 +152,9 @@ echo "   boot 成功: $URL"
 
 # dsh 0.2.3+ 宿主强制浏览器 token 鉴权：boot URL 带 ?token=…，先换取 cookie，后续请求复用该 jar。
 # 旧核心的 URL 无 token 参数 → 此段整体跳过，行为与历史一致。
-COOKIE_JAR=""
 BOOT_TOKEN="$(printf '%s' "$URL" | sed -n 's/.*[?&]token=\([^&#]*\).*/\1/p')"
 if [ -n "$BOOT_TOKEN" ]; then
   COOKIE_JAR="$(mktemp)"
-  trap 'rm -f "$COOKIE_JAR"' EXIT
   curl -s -o /dev/null -c "$COOKIE_JAR" --max-time 10 "$URL" || true
   echo "   宿主要求 token 鉴权：已换取会话 cookie"
 fi
@@ -155,7 +163,8 @@ CURL_AUTH=()
 if [ -n "$COOKIE_JAR" ]; then
   CURL_AUTH=(-b "$COOKIE_JAR")
   # 供 playwright/node 脚本复用：curl jar 的 HttpOnly 行带 "#HttpOnly_" 前缀，需先剥掉再取 name=value。
-  export DSHVM_AUTH_COOKIE="$(sed 's/^#HttpOnly_//' "$COOKIE_JAR" | awk 'NF >= 7 && $0 !~ /^#/ { printf "%s=%s; ", $6, $7 }')"
+  DSHVM_AUTH_COOKIE="$(sed 's/^#HttpOnly_//' "$COOKIE_JAR" | awk 'NF >= 7 && $0 !~ /^#/ { printf "%s=%s; ", $6, $7 }')"
+  export DSHVM_AUTH_COOKIE
 fi
 
 # 就绪等待：URL 打印 ≠ 端口已接受连接（旧核心如 0.1.1-rc.2 先打印后监听；curl 连接被拒会因 set -e 以 exit 7 误杀）。
@@ -232,7 +241,10 @@ elif [ -n "${DSHVM_ELECTRON:-}" ]; then
   if command -v xvfb-run >/dev/null 2>&1; then
     # 官方桌面端的静态首页取自打包的 dsh-web-frontend/dist；在被测核心里找到同一份
     WEB_INDEX="$(find -L "$(dirname "$BIN")/../../.." -maxdepth 6 -path '*dsh-web-frontend/dist/index.html' 2>/dev/null | head -1)"
-    [ -n "$WEB_INDEX" ] && export DSHVM_WEB_DIST="$(dirname "$WEB_INDEX")"
+    if [ -n "$WEB_INDEX" ]; then
+      DSHVM_WEB_DIST="$(dirname "$WEB_INDEX")"
+      export DSHVM_WEB_DIST
+    fi
     xvfb-run -a node scripts/smoke-desktop-shell.mjs "$URL" || fail=1
   else
     echo "   （跳过：缺 xvfb-run）"

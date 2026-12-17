@@ -312,7 +312,9 @@ class FixtureRecorder {
       document.body.appendChild(a)
       a.click()
       a.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 10000)
+      const revokeTimer = setTimeout(() => URL.revokeObjectURL(url), 10000) as unknown as { unref?: () => void }
+      // Node（测试/SSR）下不要因为这个 10s 清理定时器拖住事件循环；浏览器定时器返回 number，没有 unref。
+      revokeTimer.unref?.()
       console.log(
         `[dsh-voice][rec] 已保存 ${name}：${this.frames.length} 帧 / ${(durationMs / 1000).toFixed(1)}s / 标注 ${this.marks.length} 条 / 检测往返 ${this.detects.length} 次`,
       )
