@@ -43,9 +43,16 @@ just test
 just check
 ```
 
-`just check` 运行快速检查、`lib/` 漂移检查、类型检查、构建和单元测试，会重建 `lib/`。`just test` 需要先构建。涉及宿主兼容或安装包时，运行 `just check-anchors`、`just check-engines` 和 `just verify-install`。没有 Nix 的环境仍可直接使用 Node.js 和 pnpm，见下。
+`just check` 运行快速检查、shellcheck、`lib/` 漂移检查、类型检查、构建和单元测试，会重建 `lib/`。`just test` 需要先构建。涉及宿主兼容或安装包时，运行 `just check-anchors`、`just check-engines` 和 `just verify-install`。没有 Nix 的环境仍可直接使用 Node.js 和 pnpm，见下。
 
-`just test` 和 `pnpm test` 使用 Node 内置测试运行器并行执行测试文件。未设置 `DSH_TEST_JOBS` 时，并发数沿用 Node 的默认值 `os.availableParallelism() - 1`；用 `DSH_TEST_JOBS` 可显式覆盖。设置 `DSH_TEST_VERBOSE=1` 可查看完整测试输出。通过时只打印汇总，失败时打印完整输出。
+`just test` 和 `pnpm test` 使用 Node 内置测试运行器并行执行测试文件，自动发现 `test/*.test.mjs`，再追加 `scripts/test-files.txt` 中的额外入口。未设置 `DSH_TEST_JOBS` 时，并发数沿用 Node 的默认值 `os.availableParallelism() - 1`；用 `DSH_TEST_JOBS` 可显式覆盖。单文件超时 60 秒；设置 `DSH_TEST_VERBOSE=1` 可查看完整测试输出。通过时只打印汇总，失败时打印完整输出。
+
+### 测试约定
+
+- 新增或修改的测试使用 Node 内置 `node:test`，不要新写自写的 `t()` 断言器；存量测试可以按文件逐步迁移。
+- 测试行为、边界和失败路径。源码字符串或结构锁只保留无法用行为测试覆盖且对应明确安全或架构后果的不变量，并写清它防止的具体用户可见故障或安全边界。
+- 不要用真实等待计时器验证退避、重试或超时；用可注入时钟、deferred gate 或缩小预算。真实付费接口和需要本机凭据的脚本不进入默认套件，[l4-real-llm.mjs](plugin/dsh-voice-mode/test/l4-real-llm.mjs) 通过 `pnpm run verify:l4` 手动运行。
+- 默认套件自动发现 `test/*.test.mjs`；需要显式执行的额外入口写在 `scripts/test-files.txt`。需要凭据或模型缓存的手动脚本不要命名为 `.test.mjs`。
 
 ### Git 钩子
 
@@ -75,6 +82,8 @@ pnpm run typecheck
 pnpm test
 pnpm run check:doc-anchors
 pnpm run check:root-manifest
+pnpm run check:engines
+pnpm run check:release-sync
 node scripts/check-notices-versions.mjs
 ```
 

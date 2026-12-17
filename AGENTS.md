@@ -53,8 +53,9 @@ just setup
 just check
 ```
 
-- `just check` 覆盖快速检查、`lib/` 漂移、类型检查、构建和单元测试，会重建 `lib/`。`just test` 需要先构建。联网检查和安装形态验证用 `just check-anchors`、`just check-engines`、`just verify-install`。不用 Just 时的命令见 CONTRIBUTING。
-- `just test` 和 `pnpm test` 通过 Node 内置 `node --test` 并行执行测试文件。未设置 `DSH_TEST_JOBS` 时，并发数沿用 Node 的默认值 `os.availableParallelism() - 1`；可用 `DSH_TEST_JOBS` 覆盖。`DSH_TEST_VERBOSE=1` 显示完整输出。
+- `just check` 覆盖快速检查、shellcheck、`lib/` 漂移、类型检查、构建和单元测试，会重建 `lib/`。`just test` 需要先构建。联网检查和安装形态验证用 `just check-anchors`、`just check-engines`、`just verify-install`。不用 Just 时的命令见 CONTRIBUTING。
+- `just test` 和 `pnpm test` 通过 Node 内置 `node --test` 自动发现 `test/*.test.mjs` 并行执行。未设置 `DSH_TEST_JOBS` 时，并发数沿用 Node 的默认值 `os.availableParallelism() - 1`；可用 `DSH_TEST_JOBS` 覆盖。`DSH_TEST_VERBOSE=1` 显示完整输出，单文件超时 60 秒。需要凭据的 L4 脚本不进入默认套件，用 `pnpm run verify:l4` 手动运行。
+- 新增或修改的测试使用 `node:test`，行为测试优先于源码字符串锁。源码锁只保留无法行为验证且对应明确安全或架构后果的不变量。不要用真实等待验证重试或超时。
 - Nix 配置以 [flake.nix](flake.nix) 和由 Nix 生成的 [flake.lock](flake.lock) 为准。不要手写或手改锁文件；更新时用 `nix flake lock` 或 `nix flake update`，再验证 `nix develop`。
 - `lib/` 是入库产物。修改 `src/`、`build.mjs` 或内联依赖后要重建并提交 `lib/` 差异。在执行会覆盖 `lib/` 的构建前运行 `just check-lib-drift`，以便发现已有漂移。
 - CI 还运行安装形态、第三方声明版本、`engines` 与已验证矩阵一致性、发布声明同步和依赖审计。无法运行的检查在 PR 中写明原因。

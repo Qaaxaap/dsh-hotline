@@ -4,6 +4,7 @@
 > 真源：`plugin/dsh-voice-mode/scripts/verify-dual.sh` 默认矩阵（锚点/typecheck/冒烟的命令行参数）。
 > **代码基线** = `16072be`（Issue #15 R15-K 收口）；文档锚点基线由 `npm run check:doc-anchors` 机械校验（scripts/doc-anchors-baseline.json）。
 > 实证锚点：`docs/compat-contract.md` §10/§11（按版本记录的历史证据矩阵）。
+> 2026-12-17 补充：默认套件改由 Node 内置测试运行器并行执行，自动发现 `test/*.test.mjs`；需要凭据或模型缓存的脚本不在默认套件内，按各脚本说明手动运行。本文其余内容保留上游历史验证记录。
 
 ## 一、四层验证维度（单版本"兼容"=四层全过）
 
