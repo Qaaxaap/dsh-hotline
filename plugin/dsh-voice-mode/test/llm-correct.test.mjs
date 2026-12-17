@@ -413,6 +413,7 @@ await t('correctionSystem：双语提示含关键约束', () => {
 
 // ---- wiring 锁 ----
 const indexSrc = readFileSync(join(root, 'src', 'index.ts'), 'utf8')
+const schemaSrc = readFileSync(join(root, 'src', 'settings-schema.ts'), 'utf8')
 const clientSrc = readFileSync(join(root, 'src', 'client.tsx'), 'utf8')
 const stringsSrc = readFileSync(join(root, 'src', 'strings.ts'), 'utf8')
 const formSrc = readFileSync(join(root, 'src', 'settings-form.tsx'), 'utf8')
@@ -438,10 +439,10 @@ await t('wiring：host /correct 路由存在（loopback+跨源守卫+collectBody
 })
 
 await t('wiring：llmCorrect 设置十站（interface/默认/DESC/zod×2/fromConfig×2/config 响应）', () => {
-  assert.ok((indexSrc.match(/llmCorrect: boolean/g) ?? []).length === 2, 'interface 两处缺（VoiceSettingsValue + Config）')
-  assert.ok(indexSrc.includes('llmCorrect: false,'), '默认值缺')
-  assert.ok(indexSrc.includes('llmCorrect: en.descLlmCorrect,'), 'DESC 缺')
-  assert.ok((indexSrc.match(/llmCorrect: z/g) ?? []).length === 2, 'zod 两处（settings schema + boot schema）缺失')
+  assert.ok((schemaSrc.match(/llmCorrect: boolean/g) ?? []).length === 2, 'interface 两处缺（VoiceSettingsValue + Config）')
+  assert.ok(schemaSrc.includes('llmCorrect: false,'), '默认值缺')
+  assert.ok(schemaSrc.includes('llmCorrect: en.descLlmCorrect,'), 'DESC 缺')
+  assert.ok((schemaSrc.match(/llmCorrect: z/g) ?? []).length === 2, 'zod 两处（settings schema + boot schema）缺失')
   assert.ok((indexSrc.match(/bargeInSalvage, llmCorrect,/g) ?? []).length === 2, 'fromConfig 解构+返回两处缺')
   assert.ok(indexSrc.includes('llmCorrect: vset.llmCorrect,'), '/config 响应透传缺')
 })

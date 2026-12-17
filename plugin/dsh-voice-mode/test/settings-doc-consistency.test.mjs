@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs'
 const ROOT = new URL('../../../', import.meta.url)
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8')
 
-const indexSrc = read('plugin/dsh-voice-mode/src/index.ts')
+const schemaSrc = read('plugin/dsh-voice-mode/src/settings-schema.ts')
 const contextMd = read('CONTEXT.md')
 const pluginReadme = read('plugin/dsh-voice-mode/README.md')
 const pluginReadmeEn = read('plugin/dsh-voice-mode/README.en.md')
@@ -48,7 +48,7 @@ function readmeKeys(md) {
   return new Set([...md.matchAll(/^\|\s*\`([a-zA-Z][a-zA-Z0-9]*)\`\s*\|/gm)].map((m) => m[1]))
 }
 
-const inSchema = new Set(schemaKeys(indexSrc))
+const inSchema = new Set(schemaKeys(schemaSrc))
 assert.ok(inSchema.size >= 25, 'schema 字段解析异常：' + inSchema.size)
 
 /** 已知豁免：不算「用户可见设置」的字段（如仅内部/兼容占位）。当前为空——新增请写明理由。 */

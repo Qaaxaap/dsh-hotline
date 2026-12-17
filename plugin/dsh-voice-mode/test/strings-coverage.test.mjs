@@ -103,7 +103,18 @@ t('所有 descXxx 引用都在词典（漏 = 行下显示键名）', () => {
 // ── 所有 t()/tr()/tk() 字面量键存在 ───────────────────────────────────────────
 console.log('词典键引用')
 t('client / settings-form / voice-labels / error-text / i18n 中 t()/tr()/tk() 的字面量键都存在', () => {
-  const files = ['client.tsx', 'settings-form.tsx', 'voice-labels.ts', 'error-text.ts', 'i18n.ts']
+  const files = [
+    'client.tsx',
+    'audio-engine.ts',
+    'settings-form.tsx',
+    'settings-secret-fields.tsx',
+    'settings-preview.tsx',
+    'settings-ui.ts',
+    'settings-models-status.ts',
+    'voice-labels.ts',
+    'error-text.ts',
+    'i18n.ts',
+  ]
   const bad = []
   for (const f of files) {
     const src = read(f)
@@ -148,15 +159,19 @@ t('错误码表非空；每个码都有词典键映射', () => {
  * 支持形态（可静态解析）：
  *   ① 字符串字面量（含 as/括号解包、无插值模板）；
  *   ② 条件表达式 → 取两个分支（isValidation 形态：分支都是字面量 → 可解析）；
- *   ③ `CONST[...]`（CONST 是同文件 const 对象字面量，索引是动态的）→ 取该对象的全部值
- *      （索引动态 = 任一取值都可能被发射，故全收）。
+ *   ③ `CONST[...]`（CONST 是 const 对象字面量，索引是动态的）→ 取该对象的全部值
+ *      （索引动态 = 任一取值都可能被发射，故全收）；CONST 可以是同文件定义，也可以是从
+ *      相对模块 import 的具名常量（如 index.ts 的 PREVIEW_ERROR_CODES 来自 preview-errors.ts）。
  * 不可解析形态 → 记入 unresolved：守卫不得有静默盲区（unresolved 非空即红，
  *   要求把该形态改造成可解析形态，而不是加一句注释了事）。
  */
-function collectCodeEmissions(file) {
+const constObjectCache = new Map()
+
+/** 读取一个源文件里的 const 对象字面量（值全是字符串）→ 变量名 → 取值集合。 */
+function constObjectsIn(file) {
+  if (constObjectCache.has(file)) return constObjectCache.get(file)
   const text = read(file)
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
-  // const 对象字面量（值全是字符串字面量）→ 变量名 → 取值集合
   const constObjects = new Map()
   const collectConsts = (n) => {
     if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
@@ -176,7 +191,30 @@ function collectCodeEmissions(file) {
     ts.forEachChild(n, collectConsts)
   }
   collectConsts(sf)
+  constObjectCache.set(file, constObjects)
+  return constObjects
+}
 
+function collectCodeEmissions(file) {
+  const text = read(file)
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+  const constObjects = constObjectsIn(file)
+  // 从相对模块导入的具名常量（仅收集 import { X } from './x.ts' 形态）。
+  const importedObjects = new Map()
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || !st.importClause) continue
+    const spec = st.moduleSpecifier.text
+    if (!spec.startsWith('.')) continue
+    const target = spec.replace(/^\.\//, '')
+    const targetConsts = constObjectsIn(target)
+    const bindings = st.importClause.namedBindings
+    if (!bindings || !ts.isNamedImports(bindings)) continue
+    for (const el of bindings.elements) {
+      const exported = el.propertyName?.text ?? el.name.text
+      const vals = targetConsts.get(exported)
+      if (vals) importedObjects.set(el.name.text, vals)
+    }
+  }
   const codes = new Set()
   const unresolved = []
   const resolve = (expr) => {
@@ -184,8 +222,10 @@ function collectCodeEmissions(file) {
     while (ts.isAsExpression(e) || ts.isParenthesizedExpression(e) || ts.isSatisfiesExpression?.(e)) e = e.expression
     if (ts.isStringLiteralLike(e)) return [e.text]
     if (ts.isConditionalExpression(e)) return [...resolve(e.whenTrue), ...resolve(e.whenFalse)]
-    if (ts.isElementAccessExpression(e) && ts.isIdentifier(e.expression) && constObjects.has(e.expression.text)) {
-      return constObjects.get(e.expression.text)
+    if (ts.isElementAccessExpression(e) && ts.isIdentifier(e.expression)) {
+      const name = e.expression.text
+      if (constObjects.has(name)) return constObjects.get(name)
+      if (importedObjects.has(name)) return importedObjects.get(name)
     }
     return null
   }
@@ -269,7 +309,25 @@ function cjkLiterals(file) {
   return out
 }
 t('UI/协议文件零中文字面量', () => {
-  const strict = ['settings-form.tsx', 'voice-labels.ts', 'error-text.ts', 'i18n.ts', 'errors.ts', 'tts-local.ts', 'tts-queue.ts', 'index.ts', 'settings-store.ts', 'settings-http-scope.ts']
+  const strict = [
+    'settings-form.tsx',
+    'settings-secret-fields.tsx',
+    'settings-preview.tsx',
+    'settings-ui.ts',
+    'settings-models-status.ts',
+    'settings-schema.ts',
+    'preview-errors.ts',
+    'audio-engine.ts',
+    'voice-labels.ts',
+    'error-text.ts',
+    'i18n.ts',
+    'errors.ts',
+    'tts-local.ts',
+    'tts-queue.ts',
+    'index.ts',
+    'settings-store.ts',
+    'settings-http-scope.ts',
+  ]
   const bad = []
   for (const f of strict) for (const o of cjkLiterals(f)) bad.push(`${f}:${o.line} ${o.text}`)
   assert.deepEqual(bad, [], '这些文件的用户可见文案必须走词典（或改英文日志）')

@@ -31,6 +31,7 @@ const client = read('src/client.tsx')
 const form = read('src/settings-form.tsx')
 const strings = read('src/strings.ts')
 const host = read('src/index.ts')
+const schema = read('src/settings-schema.ts')
 const libClient = read('lib/client.js')
 const libHost = read('lib/index.js')
 
@@ -95,9 +96,9 @@ t('等待/朗读中点击可彻底停止', () => {
 
 console.log('宿主与构建产物')
 t('composerShortcut 进 schema / Config / /config', () => {
-  has(host, "composerShortcut: z.string().default('Alt+Enter')", 'index')
+  has(schema, "composerShortcut: z.string().default('Alt+Enter')", 'settings-schema')
   has(host, 'composerShortcut: vset.composerShortcut', 'index')
-  has(host, 'composerShortcut: en.descComposerShortcut', 'index')
+  has(schema, 'composerShortcut: en.descComposerShortcut', 'settings-schema')
 })
 t('lib 与源码同步', () => {
   has(libClient, 'composerShortcut', 'lib/client.js')

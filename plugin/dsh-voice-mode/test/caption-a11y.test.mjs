@@ -28,18 +28,19 @@ const t = (name, fn) => {
 // 1. /config 返回值类型层断言：源码层 grep（不真正 import，避免 cordis/sherpa 依赖链）
 console.log('VoiceSettingsValue schema 默认值（I10 守卫）')
 const indexSrc = readFileSync(join(root, 'src', 'index.ts'), 'utf8')
+const schemaSrc = readFileSync(join(root, 'src', 'settings-schema.ts'), 'utf8')
 
 t('VoiceSettingsValue 含 captionFontSize/captionMaxWidth 类型', () => {
-  assert.ok(/captionFontSize:\s*0\s*\|\s*1\s*\|\s*2\s*\|\s*3/.test(indexSrc), 'index.ts VoiceSettingsValue 缺 captionFontSize 类型')
-  assert.ok(/captionMaxWidth:\s*0\s*\|\s*1\s*\|\s*2/.test(indexSrc), 'index.ts VoiceSettingsValue 缺 captionMaxWidth 类型')
+  assert.ok(/captionFontSize:\s*0\s*\|\s*1\s*\|\s*2\s*\|\s*3/.test(schemaSrc), 'settings-schema.ts VoiceSettingsValue 缺 captionFontSize 类型')
+  assert.ok(/captionMaxWidth:\s*0\s*\|\s*1\s*\|\s*2/.test(schemaSrc), 'settings-schema.ts VoiceSettingsValue 缺 captionMaxWidth 类型')
 })
 t('默认值 captionFontSize=0（12px；I10 与现状 client.tsx 外层 fontSize:12 字节等价）', () => {
   // 匹配 defaults 字面量（紧跟在字面字段名后的数字赋值，不含类型 union 中的 0/1/2/3）
-  const m = indexSrc.match(/captionFontSize:\s*0,\s*\/\//) || indexSrc.match(/captionFontSize:\s*0,/m)
+  const m = schemaSrc.match(/captionFontSize:\s*0,\s*\/\//) || schemaSrc.match(/captionFontSize:\s*0,/m)
   assert.ok(m, 'VOICE_SETTINGS_DEFAULTS 缺 captionFontSize=0')
 })
 t('默认值 captionMaxWidth=1（70vw；取舍见 schema description）', () => {
-  const m = indexSrc.match(/captionMaxWidth:\s*1,?\s*\}/m) || indexSrc.match(/captionMaxWidth:\s*1,/m)
+  const m = schemaSrc.match(/captionMaxWidth:\s*1,?\s*\}/m) || schemaSrc.match(/captionMaxWidth:\s*1,/m)
   assert.ok(m, 'VOICE_SETTINGS_DEFAULTS 缺 captionMaxWidth=1（必须在 defaults 对象字面量中赋值为 1）')
 })
 t('默认值取舍透明：schema 描述引用词典 + 双语词典明示默认值=现状', () => {
@@ -47,7 +48,7 @@ t('默认值取舍透明：schema 描述引用词典 + 双语词典明示默认�
   // 改锁面向用户的词典文案 + schema 引用；数学方向的真实载体是档位数组 + 默认索引 1
   // （70vw）+ 30vh 高度约束，由下方行为断言（:71-80）看守。
   const stringsSrc = readFileSync(join(here, '..', 'src', 'strings.ts'), 'utf8')
-  assert.ok(/DESC\.captionFontSize/.test(indexSrc) && /DESC\.captionMaxWidth/.test(indexSrc), 'schema 描述应引用词典（DESC）')
+  assert.ok(/DESC\.captionFontSize/.test(schemaSrc) && /DESC\.captionMaxWidth/.test(schemaSrc), 'schema 描述应引用词典（DESC）')
   assert.ok(/descCaptionFontSize: 'Caption font size[^']*default Small matches current behavior/.test(stringsSrc), 'en 词典 descCaptionFontSize 未说明默认值 = 现状')
   assert.ok(/descCaptionFontSize: '[^']*默认小与现状字节等价/.test(stringsSrc), 'zh 词典 descCaptionFontSize 未说明默认值 = 现状')
   assert.ok(/descCaptionMaxWidth: '[^']*默认 70vw/.test(stringsSrc), 'zh 词典 descCaptionMaxWidth 未说明默认 70vw')

@@ -34,6 +34,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const here = fileURLToPath(new URL('.', import.meta.url))
 const src = (f) => readFileSync(join(here, '..', 'src', f), 'utf8')
 const indexSrc = src('index.ts')
+const schemaSrc = src('settings-schema.ts')
 
 let passed = 0
 const t = async (name, fn) => {
@@ -173,7 +174,7 @@ await t('413 分支 pause + flush 后 destroy', () => {
 
 console.log('I3 + M7 zod 界（两层一致）')
 await t('Config 数值字段与 settings schema 同界', () => {
-  const cfg = indexSrc.slice(indexSrc.indexOf('export const Config:'), indexSrc.indexOf('/**\n * 0.1.7+ 路径 B'))
+  const cfg = schemaSrc.slice(schemaSrc.indexOf('export const Config:'))
   const expect = [
     ['rate', 0.5, 2],
     ['silenceMs', 500, 30000],

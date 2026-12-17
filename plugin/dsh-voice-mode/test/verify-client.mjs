@@ -61,9 +61,10 @@ t('lib/index.d.ts 覆盖全部运行时导出与 VoiceSettingsValue 字段且不
   for (const sym of m[1].split(',').map((s) => s.trim()).filter(Boolean)) {
     assert.ok(new RegExp(`\\bexport\\s+declare\\s+(?:const|function)\\s+${sym}\\b`).test(dts), `lib/index.d.ts missing value export ${sym}`)
   }
-  const indexTs = read('src/index.ts')
-  const start = indexTs.indexOf('export function createVoiceSettingsSchema')
-  const body = indexTs.slice(start, indexTs.indexOf('\n}', start))
+  const schemaTs = read('src/settings-schema.ts')
+  const start = schemaTs.indexOf('export function createVoiceSettingsSchema')
+  assert.ok(start >= 0, 'settings-schema.ts missing createVoiceSettingsSchema')
+  const body = schemaTs.slice(start, schemaTs.indexOf('\n}', start))
   for (const [, key] of body.matchAll(/^ {4}([a-zA-Z][a-zA-Z0-9]*): z/gm)) {
     assert.ok(new RegExp(`^\\s+${key}:`, 'm').test(dts), `lib/index.d.ts VoiceSettingsValue missing ${key}`)
   }
