@@ -6,6 +6,7 @@
  * 新模型把「设置 > 预设 > 配置文件」的优先级做成纯函数，本测试锁住每一层的覆盖关系。
  */
 import assert from 'node:assert/strict'
+import { TTS_OPENAI_PRESETS } from '@voice-mode/core'
 import { CUSTOM_PRESET_ID, lookupPreset, resolveOnlineTts } from '../src/online-tts.ts'
 import { OPENAI_PRESETS } from '../src/tts-openai.ts'
 
@@ -138,6 +139,19 @@ t('Q2：原型污染键不得成为 key（__proto__/constructor 不读）', () =
   assert.equal(r.apiKey, 'sk-ok')
   const r2 = resolveOnlineTts({ ...emptyOverrides, presetId: '__proto__', apiKeys: evil }, emptyConfig)
   assert.equal(r2.apiKey, '')
+})
+
+t('预设单一真源：OPENAI_PRESETS 由 core TTS_OPENAI_PRESETS 投影四字段（无 requiresKey 等元数据外泄）', () => {
+  assert.deepEqual(Object.keys(OPENAI_PRESETS).sort(), Object.keys(TTS_OPENAI_PRESETS).sort())
+  for (const [id, p] of Object.entries(OPENAI_PRESETS)) {
+    const core = TTS_OPENAI_PRESETS[id]
+    assert.ok(core, `core 缺少预设 ${id}`)
+    assert.equal(p.baseUrl, core.baseUrl, `${id}.baseUrl 漂移`)
+    assert.equal(p.model, core.model, `${id}.model 漂移`)
+    assert.equal(p.voice, core.voice, `${id}.voice 漂移`)
+    assert.deepEqual(p.voices, [...core.voices], `${id}.voices 漂移`)
+    assert.deepEqual(Object.keys(p).sort(), ['baseUrl', 'model', 'voice', 'voices'], `${id} 含非投影字段`)
+  }
 })
 
 console.log(`\n${passed} passed`)

@@ -8,7 +8,7 @@
  * 新模型（四层，前者优先：设置 > 预设 > 配置文件 > 空串）：
  *   设置卡片（浏览器里填，随设置持久化到主机侧 0600 文件）
  *     ↓ 覆盖
- *   内置预设 OPENAI_PRESETS[id]（未选预设或选「自定义」时跳过）
+ *   内置预设（voice-catalog 的 OPENAI_PRESETS，数据来自 @voice-mode/core；未选预设或选「自定义」时跳过）
  *     ↓ 覆盖
  *   profile YAML 的 openaiTts.*
  *     ↓
@@ -18,7 +18,7 @@
  * 只回 has* 布尔；key 不进 /presets、/config、日志。
  */
 
-import { OPENAI_PRESETS, type OpenAiPreset } from './tts-openai.ts'
+import { OPENAI_PRESETS, type OpenAiPreset } from './voice-catalog.ts'
 
 /** 「自定义（OpenAI 兼容）」不是预设：选中它表示完全用设置里的 URL/模型。 */
 export const CUSTOM_PRESET_ID = 'custom'

@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { extractMimoAudio, MimoTtsEngine, mimoChatUrl } from '../src/tts-mimo.ts'
+import { extractMimoAudio, MimoTtsEngine, MimoTtsError, mimoChatUrl } from '../src/tts-mimo.ts'
 
 const WAV = Buffer.from('RIFF----WAVEfmt ') // 仅魔数占位，非可播音频
 const B64 = WAV.toString('base64')
@@ -73,10 +73,13 @@ const t = async (name, fn) => {
 
 console.log('tts-mimo')
 
-await t('chatUrl 拼接幂等：末尾斜杠/已带后缀/http 非法', () => {
-  assert.equal(mimoChatUrl('http://x/v1/'), 'http://x/v1/chat/completions')
-  assert.equal(mimoChatUrl('http://x/v1/chat/completions'), 'http://x/v1/chat/completions')
-  assert.throws(() => mimoChatUrl('ftp://x/v1'), /http\(s\)/)
+await t('chatUrl 拼接幂等：末尾斜杠/已带后缀；明文 http 仅回环、凭据/非法协议拒绝', () => {
+  assert.equal(mimoChatUrl('http://127.0.0.1:8880/v1/'), 'http://127.0.0.1:8880/v1/chat/completions')
+  assert.equal(mimoChatUrl('https://x/v1/chat/completions'), 'https://x/v1/chat/completions')
+  // 与 @voice-mode/core 的端点策略一致：明文 http 只允许回环（防 api-key 与朗读正文明文出网）。
+  assert.throws(() => mimoChatUrl('http://x/v1'), (e) => e instanceof MimoTtsError && e.code === 'mimo_bad_url')
+  assert.throws(() => mimoChatUrl('https://user:secret@api.example.com/v1'), (e) => e instanceof MimoTtsError && e.code === 'mimo_bad_url')
+  assert.throws(() => mimoChatUrl('ftp://x/v1'), /http/)
 })
 
 await t('extractMimoAudio 只取 choices[0].message.audio.data 非空串', () => {
@@ -179,6 +182,46 @@ await t('打断中止在途请求且不计为故障（AbortError、无回退）'
   assert.equal(engine.status().ready, true)
   await engine.close()
   await closeServer(server)
+})
+
+await t('打断落在响应体读取阶段：仍按 AbortError 处理、不进入冷却/回退', async () => {
+  const { server, origin } = await startServer((_r, res) => {
+    // 已回 200 头 + 半截 JSON，响应体永远不 end → 合成卡在 body 读取阶段。
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.write('{"choices":[{"message":{"audio":')
+  })
+  try {
+    const local = fakeLocal()
+    const engine = new MimoTtsEngine({ baseUrl: origin, apiKey: 'k', timeoutMs: 5000, fallback: () => local })
+    const p = engine.synthesize('你好').then(
+      () => null,
+      (e) => e,
+    )
+    await new Promise((r) => setTimeout(r, 80))
+    engine.interrupt()
+    const err = await p
+    assert.equal(err?.name, 'AbortError', `应归成 AbortError，实际 ${err?.name}: ${err?.message}`)
+    assert.equal(local.calls.length, 0, '打断不得触发回退合成')
+    assert.equal(engine.status().error, undefined, '打断不得计为故障/进入冷却')
+    assert.equal(engine.status().ready, true)
+    await engine.close()
+  } finally {
+    await closeServer(server)
+  }
+})
+
+await t('超时落在响应体读取阶段：报 mimo_timeout（不挂到 120s RPC 超时）', async () => {
+  const { server, origin } = await startServer((_r, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.write('{"choices":[{"message":{"audio":')
+  })
+  try {
+    const engine = new MimoTtsEngine({ baseUrl: origin, apiKey: 'k', timeoutMs: 80 })
+    await assert.rejects(() => engine.synthesize('你好'), (e) => e.code === 'mimo_timeout')
+    await engine.close()
+  } finally {
+    await closeServer(server)
+  }
 })
 
 await t('无回退时 5xx 直接抛 mimo_http_error（不静默）', async () => {

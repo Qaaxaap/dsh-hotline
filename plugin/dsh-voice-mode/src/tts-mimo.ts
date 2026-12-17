@@ -16,11 +16,21 @@
  *
  * 回退：服务不可达、超时或返回错误时本句改用本地引擎（fallback）合成，并在 cooldownMs 内
  * 直接走本地引擎，之后再试远程（每句最多一次远程尝试，不会因服务挂掉让每句都先等超时）。
+ *
+ * R4：复用 RemoteTtsEngineBase（tts-openai.ts）共享超时/中断/冷却/回退/状态/有界 JSON 读取与
+ * 错误构造；base64 解码走 @voice-mode/core 的 decodeBase64Strict；预设/默认音色走 voice-catalog
+ * （数据源 @voice-mode/core）。对外错误码（mimo_*）与既有 fallback/cooldown 语义保持不变。
  */
-import type { TtsEngine, TtsEngineStatus } from './tts-queue.ts'
-import { stripEmotionTags } from './emotion.ts'
-import { redactBodySnippet, redactSecrets } from './redact.ts'
+import type { TtsEngine } from './tts-queue.ts'
+import { sniffAudioMime } from './audio-format.ts'
 import { mimoSpeedInstruction } from './prompts.ts'
+import { MAX_MIMO_JSON_BYTES, decodeBase64Strict } from '@voice-mode/core'
+import { readBoundedStreamBytes } from '@voice-mode/core/http-stream'
+import { resolveTtsEndpointUrl, RemoteTtsEngineBase, RemoteTtsError } from './tts-openai.ts'
+import { MIMO_DEFAULT_BASE_URL, MIMO_DEFAULT_MODEL, MIMO_DEFAULT_VOICE } from './voice-catalog.ts'
+
+export { MIMO_DEFAULT_BASE_URL, MIMO_DEFAULT_MODEL, MIMO_DEFAULT_VOICE } from './voice-catalog.ts'
+export { sniffAudioMime } from './audio-format.ts'
 
 /** 只接受容器格式：裸 PCM 无法以单个 MIME 交给客户端解码。 */
 export type MimoResponseFormat = 'wav' | 'mp3'
@@ -52,135 +62,43 @@ const MIME: Record<MimoResponseFormat, string> = {
   wav: 'audio/wav',
   mp3: 'audio/mpeg',
 }
-/** I11：MiMo JSON 响应体上限（24 MiB，对应约 16 MiB base64 音频）与错误体截断上限（8 KiB）。 */
-const MAX_JSON_BYTES = 24 * 1024 * 1024
-const MAX_ERROR_BYTES = 8 * 1024
 
-async function readMimoBytes(res: Response, maxBytes: number, truncate: boolean): Promise<Buffer> {
-  const lenHeader = Number(res.headers.get('content-length') ?? 0)
-  if (!truncate && Number.isFinite(lenHeader) && lenHeader > maxBytes) {
-    await res.body?.cancel().catch(() => undefined)
-    throw new MimoTtsError('mimo_too_large', `response exceeds ${maxBytes} bytes`)
-  }
-  if (res.body && typeof res.body.getReader === 'function') {
-    const reader = res.body.getReader()
-    const chunks: Uint8Array[] = []
-    let total = 0
-    try {
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (!value || value.byteLength === 0) continue
-        if (total + value.byteLength > maxBytes) {
-          if (truncate) {
-            const take = maxBytes - total
-            if (take > 0) chunks.push(value.subarray(0, take))
-            await reader.cancel().catch(() => undefined)
-            break
-          }
-          await reader.cancel().catch(() => undefined)
-          throw new MimoTtsError('mimo_too_large', `response exceeds ${maxBytes} bytes`)
-        }
-        chunks.push(value)
-        total += value.byteLength
-      }
-    } finally {
-      reader.releaseLock()
-    }
-    return Buffer.concat(chunks)
-  }
-  const buf = Buffer.from(await res.arrayBuffer())
-  if (buf.length > maxBytes) {
-    if (truncate) return buf.subarray(0, maxBytes)
-    throw new MimoTtsError('mimo_too_large', `response exceeds ${maxBytes} bytes`)
-  }
-  return buf
-}
-
-import { sniffAudioMime } from './audio-format.ts'
-export { sniffAudioMime } from './audio-format.ts'
-
-export class MimoTtsError extends Error {
-  readonly code: string
+export class MimoTtsError extends RemoteTtsError {
   constructor(code: string, message: string) {
-    super(message)
-    this.name = 'MimoTtsError'
-    this.code = code
+    super('MimoTtsError', code, message)
   }
 }
 
-export const MIMO_DEFAULT_BASE_URL = 'https://api.xiaomimimo.com/v1'
-export const MIMO_DEFAULT_MODEL = 'mimo-v2.5-tts'
-export const MIMO_DEFAULT_VOICE = 'mimo_default'
-
-/** `{baseUrl}/chat/completions`，容忍末尾斜杠与已带后缀；只接受无凭据的 http(s)。 */
+/** `{baseUrl}/chat/completions`，容忍末尾斜杠与已带后缀；只接受无凭据的 https 或回环 http。 */
 export function mimoChatUrl(baseUrl: string): string {
-  const url = new URL(baseUrl.trim())
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new MimoTtsError('mimo_bad_url', 'baseUrl must be http(s)')
-  }
-  if (url.username || url.password) {
-    throw new MimoTtsError('mimo_bad_url', 'baseUrl must not include credentials')
-  }
-  const suffix = '/chat/completions'
-  const noSlash = url.pathname.replace(/\/+$/, '')
-  const base = noSlash.endsWith(suffix) ? noSlash.slice(0, -suffix.length) : noSlash
-  url.pathname = `${base}${suffix}`
-  return url.toString()
+  return resolveTtsEndpointUrl(baseUrl, '/chat/completions', (message) => new MimoTtsError('mimo_bad_url', message))
 }
 
 /** 从 chat-completions 响应取音频 base64（choices[0].message.audio.data）。 */
 export function extractMimoAudio(body: unknown): string | null {
-  if (typeof body !== 'object' || body === null) return null
-  const choices = (body as { choices?: unknown }).choices
-  if (!Array.isArray(choices) || choices.length === 0) return null
-  const message = (choices[0] as { message?: unknown }).message
-  if (typeof message !== 'object' || message === null) return null
-  const audio = (message as { audio?: unknown }).audio
-  if (typeof audio !== 'object' || audio === null) return null
-  const data = (audio as { data?: unknown }).data
-  return typeof data === 'string' && data.length > 0 ? data : null
+  const root = typeof body === 'object' && body !== null ? (body as { choices?: unknown }) : null
+  if (!Array.isArray(root?.choices) || root.choices.length === 0) return null
+  const first = root.choices[0] as { message?: { audio?: { data?: unknown } } } | null
+  const data = first?.message?.audio?.data
+  return typeof data === 'string' && data.trim().length > 0 ? data : null
 }
 
-/**
- * base64 严格校验：非法字符会让 Buffer 静默丢弃前缀，产出不可播音频（→ 播放端“有声音但听不懂”）。
- * 同时容忍 **URL-safe 变体**（`-`/`_`）及合法的无填充（unpadded）形式，避免合法网关载荷被误判。
- */
-function decodeBase64Audio(data: string): Buffer {
-  const raw = data.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/')
-  if (raw.length === 0 || raw.length % 4 === 1) {
+/** 严格解码 MiMo 的 base64 音频（复用 core：URL-safe/无填充归一化与非法字符拒绝）。 */
+function decodeMimoAudio(data: string): Buffer {
+  try {
+    return Buffer.from(decodeBase64Strict(data))
+  } catch {
+    // core 抛 TtsProviderError('bad_audio_payload', ...)；对外错误码保持 mimo_bad_audio。
     throw new MimoTtsError('mimo_bad_audio', 'audio payload is not valid base64')
   }
-  const padLen = raw.length % 4 === 0 ? 0 : 4 - (raw.length % 4)
-  const clean = padLen > 0 ? raw + '='.repeat(padLen) : raw
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) {
-    throw new MimoTtsError('mimo_bad_audio', 'audio payload is not valid base64')
-  }
-  return Buffer.from(clean, 'base64')
 }
 
-export class MimoTtsEngine implements TtsEngine {
-  private voice: string
-  private rate?: number
-  private readonly url: string | null
-  private readonly configError?: MimoTtsError
-  private readonly format: MimoResponseFormat
-  private readonly timeoutMs: number
-  private readonly cooldownMs: number
-  private readonly fetchImpl: typeof fetch
-  private readonly now: () => number
-  private fallbackEngine: TtsEngine | null = null
-  private inflight = new Set<AbortController>()
-  private closed = false
-  private downUntil = 0
-  private lastError?: MimoTtsError
-  private lastMime: string
-
+export class MimoTtsEngine extends RemoteTtsEngineBase {
   private readonly options: MimoTtsOptions
 
   constructor(options: MimoTtsOptions) {
-    this.options = options
     let url: string | null = null
+    let configError: MimoTtsError | undefined
     try {
       // 未配置 MiMo 专属 key 即视为未就绪（不发起必 401 的合成，也不借用别家 key）。
       if (!options.apiKey?.trim()) {
@@ -188,55 +106,27 @@ export class MimoTtsEngine implements TtsEngine {
       }
       url = mimoChatUrl(options.baseUrl?.trim() || MIMO_DEFAULT_BASE_URL)
     } catch (e) {
-      this.configError = e instanceof MimoTtsError ? e : new MimoTtsError('mimo_bad_url', 'bad baseUrl')
+      configError = e instanceof MimoTtsError ? e : new MimoTtsError('mimo_bad_url', 'bad baseUrl')
       url = null
     }
-    this.url = url
-    this.voice = (options.voice ?? '').trim() || MIMO_DEFAULT_VOICE
-    this.format = options.responseFormat ?? 'wav'
-    this.timeoutMs = options.timeoutMs ?? 8000
-    this.cooldownMs = options.cooldownMs ?? 30000
-    this.fetchImpl = options.fetchImpl ?? fetch
-    this.now = options.now ?? Date.now
-    this.lastMime = MIME[this.format]
-  }
-
-  get mime(): string {
-    return this.lastMime
-  }
-
-  updateVoice(voice: string, rate?: number): void {
-    // 空串 = 回落到配置值（设置面板清空音色时，须用回配置而非残留旧音色；与 openai 引擎同口径）。
-    this.voice = voice.trim() || this.options.voice?.trim() || MIMO_DEFAULT_VOICE
-    if (rate !== undefined && Number.isFinite(rate)) this.rate = rate
-  }
-
-  /** 合成并**随结果返回**本句专属 MIME（B6：不从共享 this.lastMime 事后回读，并发异构容器不串味）。 */
-  async synthesizeWithMime(text: string, options: { voice?: string; rate?: number } = {}): Promise<{ buf: Buffer; mime: string }> {
-    if (this.closed) throw new MimoTtsError('mimo_closed', 'remote TTS engine closed')
-    const input = stripEmotionTags(text).replace(/\s+/g, ' ').trim()
-    if (input === '') return { buf: Buffer.alloc(0), mime: this.lastMime }
-    if (this.now() >= this.downUntil) {
-      try {
-        const res = await this.remote(input, options)
-        this.lastError = undefined
-        return res
-      } catch (e) {
-        if (this.closed) throw new MimoTtsError('mimo_closed', 'remote TTS engine closed')
-        if ((e as Error).name === 'AbortError' && !(e instanceof MimoTtsError)) throw e
-        const err = e instanceof MimoTtsError ? e : new MimoTtsError('mimo_unreachable', String(e))
-        this.lastError = err
-        this.downUntil = this.now() + this.cooldownMs
-        if (!this.options.fallback) throw err
-        console.warn(`[dsh-voice-mode] remote TTS failed, using the local fallback for ${this.cooldownMs} ms: ${redactSecrets(err)}`)
-      }
-    }
-    if (this.closed) throw new MimoTtsError('mimo_closed', 'remote TTS engine closed')
-    return this.viaFallback(text, options)
-  }
-
-  async synthesize(text: string, options: { voice?: string; rate?: number } = {}): Promise<Buffer> {
-    return (await this.synthesizeWithMime(text, options)).buf
+    const format = options.responseFormat ?? 'wav'
+    const defaultVoice = (options.voice ?? '').trim() || MIMO_DEFAULT_VOICE
+    super({
+      kind: 'mimo',
+      url,
+      configError,
+      voice: defaultVoice,
+      fallbackVoice: defaultVoice,
+      apiKey: options.apiKey,
+      timeoutMs: options.timeoutMs ?? 8000,
+      cooldownMs: options.cooldownMs ?? 30000,
+      fallback: options.fallback,
+      fetchImpl: options.fetchImpl ?? fetch,
+      now: options.now ?? Date.now,
+      initialMime: MIME[format],
+      makeError: (suffix, message) => new MimoTtsError(`mimo_${suffix}`, message),
+    })
+    this.options = options
   }
 
   /** 自然语言风格指令：配置的 instructions + 语速（MiMo 无 speed 字段，语速走风格控制）。 */
@@ -251,115 +141,50 @@ export class MimoTtsEngine implements TtsEngine {
     return parts.join('; ')
   }
 
-  private async remote(input: string, options: { voice?: string; rate?: number }): Promise<{ buf: Buffer; mime: string }> {
-    if (this.url === null) throw this.configError!
+  protected buildRequest(
+    input: string,
+    options: { voice?: string; rate?: number },
+  ): { headers: Record<string, string>; body: Record<string, unknown> } {
     const messages: Array<{ role: string; content: string }> = []
-    const instruction = this.styleInstruction(options.rate ?? this.rate)
+    const instruction = this.styleInstruction(this.resolveRate(options))
     if (instruction) messages.push({ role: 'user', content: instruction })
     messages.push({ role: 'assistant', content: input })
     const body: Record<string, unknown> = {
       model: (this.options.model ?? '').trim() || MIMO_DEFAULT_MODEL,
       messages,
-      audio: { voice: (options.voice || this.voice).trim(), format: this.format },
+      audio: { voice: this.resolveVoice(options), format: this.options.responseFormat ?? 'wav' },
       stream: false,
     }
     const headers: Record<string, string> = { 'content-type': 'application/json' }
     // MiMo 用 api-key 头（非 Bearer）；发送前 trim，避免用户粘贴带空格导致 401。
     headers['api-key'] = (this.options.apiKey ?? '').trim()
+    return { headers, body }
+  }
 
-    const ac = new AbortController()
-    let timedOut = false
-    const timer = setTimeout(() => {
-      timedOut = true
-      ac.abort()
-    }, this.timeoutMs)
-    this.inflight.add(ac)
+  protected async parseResponse(res: Response, signal: AbortSignal): Promise<{ buf: Buffer; mime: string }> {
+    const rawBytes = await readBoundedStreamBytes(res, MAX_MIMO_JSON_BYTES, signal, () =>
+      this.makeError('too_large', `response exceeds ${MAX_MIMO_JSON_BYTES} bytes`),
+    )
+    const rawJson = Buffer.from(rawBytes).toString('utf8')
+    let parsed: unknown
     try {
-      // B5：禁止自动跟随重定向，避免 307/308 把 api-key 头与朗读正文转发给第三方域。
-      const res = await this.fetchImpl(this.url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: ac.signal,
-        redirect: 'error',
-      })
-      if (!res.ok) {
-        // R5 复核：401 时厂商可能回显 key 片段，而这条消息会进日志 → 限流读取并先脱敏再拼（ADR-0013）。
-        const rawErr = await readMimoBytes(res, MAX_ERROR_BYTES, true).then((b) => b.toString('utf8'), () => '')
-        const detail = redactBodySnippet(rawErr)
-        throw new MimoTtsError('mimo_http_error', `HTTP ${res.status}${detail ? `: ${detail}` : ''}`)
-      }
-      const rawJson = (await readMimoBytes(res, MAX_JSON_BYTES, false)).toString('utf8')
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(rawJson)
-      } catch {
-        throw new MimoTtsError('mimo_bad_payload', 'non-JSON response from MiMo TTS')
-      }
-      const data = extractMimoAudio(parsed)
-      if (!data) throw new MimoTtsError('mimo_empty_audio', 'empty audio')
-      const buf = decodeBase64Audio(data)
-      if (buf.length === 0) throw new MimoTtsError('mimo_empty_audio', 'empty audio')
-      // 实测：请求 mp3 时服务端仍返回 WAV → MIME 以真实字节为准，不信配置。
-      // 200 不等于音频：网关可能回 HTML/JSON。魔数未知且 content-type 非音频 → 判失败（A2 审计）。
-      const ctype = (res.headers.get('content-type') ?? '').toLowerCase()
-      const sniffed = sniffAudioMime(buf, '')
-      let mime: string
-      if (sniffed) mime = sniffed
-      else if (ctype.startsWith('audio/')) mime = ctype.split(';')[0].trim()
-      else throw new MimoTtsError('mimo_bad_payload', `non-audio response (content-type: ${ctype || 'none'})`)
-      this.lastMime = mime
-      return { buf, mime }
-    } catch (e) {
-      if (timedOut) throw new MimoTtsError('mimo_timeout', `no audio within ${this.timeoutMs} ms`)
-      throw e
-    } finally {
-      clearTimeout(timer)
-      this.inflight.delete(ac)
+      parsed = JSON.parse(rawJson)
+    } catch {
+      throw this.makeError('bad_payload', 'non-JSON response from MiMo TTS')
     }
-  }
-
-  private async viaFallback(text: string, options: { voice?: string; rate?: number }): Promise<{ buf: Buffer; mime: string }> {
-    if (this.closed) throw new MimoTtsError('mimo_closed', 'remote TTS engine closed')
-    if (!this.options.fallback) {
-      throw this.lastError ?? new MimoTtsError('mimo_unreachable', 'remote TTS unavailable')
-    }
-    this.fallbackEngine ??= this.options.fallback()
-    // 回退引擎用自己的音色（远程音色名对本地引擎无意义），只沿用语速。
-    const fb = this.fallbackEngine
-    const rateOpt = { rate: options.rate ?? this.rate }
-    const res = fb.synthesizeWithMime
-      ? await fb.synthesizeWithMime(text, rateOpt)
-      : { buf: await fb.synthesize(text, rateOpt), mime: fb.mime }
-    this.lastMime = res.mime
-    return res
-  }
-
-  interrupt(): void {
-    for (const ac of this.inflight) ac.abort()
-    this.inflight.clear()
-    this.fallbackEngine?.interrupt?.()
-  }
-
-  status(): TtsEngineStatus {
-    const err = this.lastError ?? this.configError
-    const fallingBack = this.now() < this.downUntil
-    return {
-      engine: 'mimo',
-      // 冷却期（远程失败后走本地回退）同样视为非就绪，与 openai 引擎同口径。
-      ready: !fallingBack && !this.configError,
-      loading: false,
-      error: err?.message,
-      errorCode: err?.code,
-      keyPresent: Boolean(this.options.apiKey && this.options.apiKey.trim().length > 0),
-    }
-  }
-
-  async close(): Promise<void> {
-    this.closed = true
-    this.interrupt()
-    const fb = this.fallbackEngine
-    this.fallbackEngine = null
-    await fb?.close()
+    const data = extractMimoAudio(parsed)
+    if (!data) throw this.makeError('empty_audio', 'empty audio')
+    const buf = decodeMimoAudio(data)
+    if (buf.length === 0) throw this.makeError('empty_audio', 'empty audio')
+    // 实测：请求 mp3 时服务端仍返回 WAV → MIME 以真实字节为准，不信配置。
+    // 200 不等于音频：网关可能回 HTML/JSON。魔数未知且 content-type 非音频 → 判失败（A2 审计）。
+    const ctype = (res.headers.get('content-type') ?? '').toLowerCase()
+    const sniffed = sniffAudioMime(buf, '')
+    let mime: string
+    if (sniffed) mime = sniffed
+    else if (ctype.startsWith('audio/')) mime = ctype.split(';')[0].trim()
+    else throw this.makeError('bad_payload', `non-audio response (content-type: ${ctype || 'none'})`)
+    this.lastMime = mime
+    return { buf, mime }
   }
 }

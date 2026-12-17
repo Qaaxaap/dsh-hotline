@@ -74,6 +74,9 @@ assert.equal(speechUrl('http://127.0.0.1:8091/v1'), 'http://127.0.0.1:8091/v1/au
 assert.equal(speechUrl('http://127.0.0.1:8091/v1/audio/speech'), 'http://127.0.0.1:8091/v1/audio/speech')
 assert.equal(speechUrl('http://127.0.0.1:8091/v1/audio/speech/'), 'http://127.0.0.1:8091/v1/audio/speech')
 assert.throws(() => speechUrl('file:///etc/passwd'), OpenAiTtsError)
+// 与 @voice-mode/core 的端点策略一致：明文 http 只允许回环；内嵌凭据同样拒绝。
+assert.throws(() => speechUrl('http://api.example.com/v1'), (e) => e instanceof OpenAiTtsError && e.code === 'openai_bad_url')
+assert.throws(() => speechUrl('https://user:pass@api.example.com/v1'), (e) => e instanceof OpenAiTtsError && e.code === 'openai_bad_url')
 
 // 1) OpenRouter 形状：/api/v1 前缀 + Bearer key + OpenAI 请求体。
 {
@@ -390,8 +393,11 @@ assert.throws(() => speechUrl('file:///etc/passwd'), OpenAiTtsError)
 // ---- 多 key 的安全边界（ADR-0013：key 只在宿主侧，绝不下发浏览器）----
 {
   const { OPENAI_PRESETS } = await import('../src/tts-openai.ts')
-  const { readFileSync } = await import('node:fs')
+  const { existsSync, readFileSync } = await import('node:fs')
   const idx = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
+  // 设置 schema 可能内联在 index.ts，也可能已抽到 settings-schema.ts；两处合并查，避免抽取顺序影响锁。
+  const schemaUrl = new URL('../src/settings-schema.ts', import.meta.url)
+  const schemaSrc = idx + '\n' + (existsSync(schemaUrl) ? readFileSync(schemaUrl, 'utf8') : '')
 
   // 1) 预设表本身绝不携带 key（key 属 Config，不属预设；预设经 /presets 下发）
   for (const [id, p] of Object.entries(OPENAI_PRESETS)) {
@@ -410,8 +416,8 @@ assert.throws(() => speechUrl('file:///etc/passwd'), OpenAiTtsError)
   assert.ok(!/apiKey/.test(configPayload), '/config 载荷疑似包含 apiKey')
 
   // 3) schema 里两个 key 字段都必须标 secret（防被通用设置页展示/回显）
-  assert.ok(idx.includes("apiKey: z.string().role('secret')"), 'apiKey 未标 secret 角色')
-  assert.ok(idx.includes("apiKeys: z.dict(z.string().role('secret')).role('secret')"), 'apiKeys 容器未标 secret 角色（通用设置页可能整表展示）')
+  assert.ok(schemaSrc.includes("apiKey: z.string().role('secret')"), 'apiKey 未标 secret 角色')
+  assert.ok(schemaSrc.includes("apiKeys: z.dict(z.string().role('secret')).role('secret')"), 'apiKeys 容器未标 secret 角色（通用设置页可能整表展示）')
   console.log('  ✓ 多 key 安全边界：预设无 key 字段 / 载荷无 key / schema 标 secret')
 }
 

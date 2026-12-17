@@ -7,10 +7,14 @@
  * ③ 客户端设置卡不再出现硬编码引擎字面量级联（防止有人再手写一遍）。
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { TTS_ENGINE_KINDS, LOCAL_ENGINE_KINDS, CLOUD_ENGINE_KINDS, asTtsEngineKind, isCloudEngine, isLocalEngine, isThirdPartyEngine, usesBilingualSample } from '../src/engine-kind.ts'
+import { existsSync, readFileSync } from 'node:fs'
+import { TTS_ENGINE_KINDS, LOCAL_ENGINE_KINDS, CLOUD_ENGINE_KINDS, RESERVED_TTS_ENGINE_KINDS, asTtsEngineKind, isCloudEngine, isLocalEngine, isThirdPartyEngine, usesBilingualSample } from '../src/engine-kind.ts'
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
+const readOptional = (p) => {
+  const url = new URL(p, import.meta.url)
+  return existsSync(url) ? readFileSync(url, 'utf8') : ''
+}
 let passed = 0
 const t = (name, fn) => {
   fn()
@@ -41,14 +45,15 @@ t('未知/非法值统一回落 vits（与设置卡既有语义一致）', () =>
 })
 
 t('host 设置 schema 的 ttsEngine 联合由清单派生（不再手写字面量）', () => {
-  const src = read('../src/index.ts')
+  // 设置 schema 可能在 index.ts 内联，也可能已抽到 settings-schema.ts；合并检查，抽取顺序不影响锁。
+  const src = read('../src/index.ts') + '\n' + readOptional('../src/settings-schema.ts')
   assert.ok(/TTS_ENGINE_KINDS\.map\(\(k\) => z\.const\(k\)\)/.test(src), 'schema 未由 TTS_ENGINE_KINDS 派生')
-  assert.ok(!/z\.union\(\[z\.const\('edge'\), z\.const\('vits'\)/.test(src), 'index.ts 仍有手写引擎联合')
+  assert.ok(!/z\.union\(\[z\.const\('edge'\), z\.const\('vits'\)/.test(src), 'index.ts / settings-schema.ts 仍有手写引擎联合')
 })
 
 t('全仓不再手写引擎联合类型（一律 TtsEngineKind）', () => {
-  for (const f of ['../src/index.ts', '../src/prompts.ts', '../src/settings-form.tsx', '../src/client.tsx']) {
-    const src = read(f)
+  for (const f of ['../src/index.ts', '../src/settings-schema.ts', '../src/prompts.ts', '../src/settings-form.tsx', '../src/client.tsx']) {
+    const src = f.endsWith('settings-schema.ts') ? readOptional(f) : read(f)
     assert.ok(!/'edge' \| 'vits' \| 'kokoro'/.test(src), `${f} 仍有手写引擎联合类型`)
   }
 })
@@ -87,6 +92,18 @@ t('试听例句双语判据：kokoro/openai/mimo 双语，edge/vits 不是', () 
 
 t('asTtsEngineKind 覆盖全部合法值（不做静默改写）', () => {
   for (const k of TTS_ENGINE_KINDS) assert.equal(asTtsEngineKind(k), k)
+})
+
+t('表驱动预留：deepseek 已登记分类但未启用（不进入清单；启用前 asTtsEngineKind 回落 vits）', () => {
+  assert.deepEqual([...RESERVED_TTS_ENGINE_KINDS], ['deepseek'])
+  assert.equal(TTS_ENGINE_KINDS.includes('deepseek'), false, 'deepseek 尚未实现，不得进入已启用清单')
+  assert.equal(asTtsEngineKind('deepseek'), 'vits', '未启用的预留引擎按未知值回落 vits')
+  assert.equal(isCloudEngine('deepseek'), true, 'deepseek 预留为官方云端引擎')
+  assert.equal(isLocalEngine('deepseek'), false)
+  assert.equal(isThirdPartyEngine('deepseek'), false, 'DeepSeek 官方通道不算第三方托管')
+  assert.equal(usesBilingualSample('deepseek'), true, '预留试听双语判据（接 DeepSeek TTS 时按实际语言能力复核）')
+  assert.equal(isCloudEngine('unknown'), false)
+  assert.equal(usesBilingualSample('unknown'), false)
 })
 
 console.log(`\n${passed} passed`)

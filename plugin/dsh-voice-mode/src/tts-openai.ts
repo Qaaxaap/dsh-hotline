@@ -10,13 +10,21 @@
  *
  * 回退：服务不可达、超时或返回错误时，本句改用配置的本地引擎（fallback）合成，并在 cooldownMs
  * 内直接走本地引擎，之后再试远程（每句最多一次远程尝试，不会因服务挂掉让每句都先等超时）。
+ *
+ * R4：与 tts-mimo 共用 RemoteTtsEngineBase（超时/中断/冷却/回退/状态/有界读取/错误构造），
+ * 并复用 @voice-mode/core 的 readBoundedStreamBytes / readRedactedHttpErrorMessage /
+ * resolveSpeechEndpointUrl / validateEndpointUrl / sniffAudioMime（经 audio-format）/ 预设数据。
+ * 对外错误码（openai_* / mimo_*）、fallback/cooldown 语义与既有测试保持一致。
  */
 import type { TtsEngine, TtsEngineStatus } from './tts-queue.ts'
 import { stripEmotionTags } from './emotion.ts'
-import { redactBodySnippet, redactSecrets } from './redact.ts'
+import { redactSecrets } from './redact.ts'
 import { sniffAudioMime } from './audio-format.ts'
 // resolvePresetVoice 的语义已并入 online-tts 的解析（voice 优先级），此处不再单独使用。
 import { resolveOnlineTts } from './online-tts.ts'
+import { MAX_AUDIO_BYTES, MAX_TTS_ERROR_BYTES, resolveSpeechEndpointUrl, validateEndpointUrl } from '@voice-mode/core'
+import { readBoundedStreamBytes, readRedactedHttpErrorMessage } from '@voice-mode/core/http-stream'
+import { OPENAI_PRESETS, ttsPresetRequiresKey, type OpenAiPreset } from './voice-catalog.ts'
 
 export type OpenAiResponseFormat = 'mp3' | 'wav'
 
@@ -43,113 +51,126 @@ export interface OpenAiTtsOptions {
 }
 
 const MIME: Record<OpenAiResponseFormat, string> = { mp3: 'audio/mpeg', wav: 'audio/wav' }
-/** I11：单句音频响应体上限（16 MiB）与错误页截断上限（8 KiB），防恶意/异常上游 OOM。 */
-const MAX_AUDIO_BYTES = 16 * 1024 * 1024
-const MAX_ERROR_BYTES = 8 * 1024
+const MAX_ERROR_MESSAGE_CHARS = 240
 
-async function readResponseBytes(res: Response, maxBytes: number, truncate: boolean): Promise<Buffer> {
-  const lenHeader = Number(res.headers.get('content-length') ?? 0)
-  if (!truncate && Number.isFinite(lenHeader) && lenHeader > maxBytes) {
-    await res.body?.cancel().catch(() => undefined)
-    throw new OpenAiTtsError('openai_too_large', `audio response exceeds ${maxBytes} bytes`)
-  }
-  if (res.body && typeof res.body.getReader === 'function') {
-    const reader = res.body.getReader()
-    const chunks: Uint8Array[] = []
-    let total = 0
-    try {
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (!value || value.byteLength === 0) continue
-        if (total + value.byteLength > maxBytes) {
-          if (truncate) {
-            const take = maxBytes - total
-            if (take > 0) chunks.push(value.subarray(0, take))
-            await reader.cancel().catch(() => undefined)
-            break
-          }
-          await reader.cancel().catch(() => undefined)
-          throw new OpenAiTtsError('openai_too_large', `audio response exceeds ${maxBytes} bytes`)
-        }
-        chunks.push(value)
-        total += value.byteLength
-      }
-    } finally {
-      reader.releaseLock()
-    }
-    return Buffer.concat(chunks)
-  }
-  const buf = Buffer.from(await res.arrayBuffer())
-  if (buf.length > maxBytes) {
-    if (truncate) return buf.subarray(0, maxBytes)
-    throw new OpenAiTtsError('openai_too_large', `audio response exceeds ${maxBytes} bytes`)
-  }
-  return buf
-}
+/** 远程 TTS 错误码后缀；具体引擎拼上 openai_ / mimo_ 前缀，保持对外错误码不变。 */
+export type RemoteTtsErrorSuffix =
+  | 'closed'
+  | 'unreachable'
+  | 'bad_url'
+  | 'not_configured'
+  | 'timeout'
+  | 'http_error'
+  | 'too_large'
+  | 'bad_payload'
+  | 'empty_audio'
+  | 'bad_audio'
 
-export class OpenAiTtsError extends Error {
+/** 远程 TTS 错误基类：OpenAI 与 MiMo 共用 code 形状；子类保留各自 instanceof 与 name。 */
+export class RemoteTtsError extends Error {
   readonly code: string
-  constructor(code: string, message: string) {
+  constructor(name: string, code: string, message: string) {
     super(message)
-    this.name = 'OpenAiTtsError'
+    this.name = name
     this.code = code
   }
 }
 
-/** `{baseUrl}/audio/speech`，容忍末尾斜杠与已带后缀；只接受无凭据的 http(s)。 */
-export function speechUrl(baseUrl: string): string {
-  const url = new URL(baseUrl.trim())
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new OpenAiTtsError('openai_bad_url', 'baseUrl must be http(s)')
+export class OpenAiTtsError extends RemoteTtsError {
+  constructor(code: string, message: string) {
+    super('OpenAiTtsError', code, message)
   }
-  if (url.username || url.password) {
-    throw new OpenAiTtsError('openai_bad_url', 'baseUrl must not include credentials')
-  }
-  const noSlash = url.pathname.replace(/\/+$/, '')
-  const base = noSlash.endsWith('/audio/speech') ? noSlash.slice(0, -'/audio/speech'.length) : noSlash
-  url.pathname = `${base}/audio/speech`
-  return url.toString()
 }
 
-export class OpenAiTtsEngine implements TtsEngine {
-  private voice: string
-  private rate?: number
-  private readonly url: string | null
-  private readonly configError?: OpenAiTtsError
-  private readonly format: OpenAiResponseFormat
-  private readonly timeoutMs: number
-  private readonly cooldownMs: number
-  private readonly fetchImpl: typeof fetch
-  private readonly now: () => number
+/**
+ * 规范化 `{baseUrl}{suffix}`：复用 core 的端点校验策略（仅 https 或回环 http、禁止内嵌凭据），
+ * 且容忍末尾斜杠与已带后缀。suffix 为 /audio/speech 时直接走 core 的 resolveSpeechEndpointUrl。
+ */
+export function resolveTtsEndpointUrl(
+  baseUrl: string,
+  suffix: '/audio/speech' | '/chat/completions',
+  makeError: (message: string) => Error,
+): string {
+  try {
+    if (suffix === '/audio/speech') return resolveSpeechEndpointUrl(baseUrl)
+    const url = validateEndpointUrl(baseUrl)
+    const noSlash = url.pathname.replace(/\/+$/, '')
+    const base = noSlash.endsWith(suffix) ? noSlash.slice(0, -suffix.length) : noSlash
+    url.pathname = `${base}${suffix}`
+    return url.toString()
+  } catch (e) {
+    throw makeError(e instanceof Error ? e.message : String(e))
+  }
+}
+
+/** `{baseUrl}/audio/speech`，容忍末尾斜杠与已带后缀；只接受无凭据的 https 或回环 http。 */
+export function speechUrl(baseUrl: string): string {
+  return resolveTtsEndpointUrl(baseUrl, '/audio/speech', (message) => new OpenAiTtsError('openai_bad_url', message))
+}
+
+function abortError(): Error {
+  const err = new Error('aborted')
+  err.name = 'AbortError'
+  return err
+}
+
+interface RemoteTtsBaseInit {
+  kind: 'openai' | 'mimo'
+  url: string | null
+  configError?: RemoteTtsError
+  voice: string
+  /** updateVoice('') / 清空设置时回落的默认音色。 */
+  fallbackVoice: string
+  apiKey?: string
+  timeoutMs: number
+  cooldownMs: number
+  fallback?: () => TtsEngine
+  fetchImpl: typeof fetch
+  now: () => number
+  initialMime: string
+  makeError: (suffix: RemoteTtsErrorSuffix, message: string) => RemoteTtsError
+}
+
+/**
+ * 远程 HTTP TTS 引擎共用骨架：单句请求超时、在途中断、失败冷却 + 本地回退、状态汇总、
+ * 有界响应读取与错误构造。子类只提供请求形状（buildRequest）与响应解析（parseResponse）。
+ */
+export abstract class RemoteTtsEngineBase implements TtsEngine {
+  protected readonly kind: 'openai' | 'mimo'
+  protected readonly url: string | null
+  protected readonly configError?: RemoteTtsError
+  protected readonly apiKey: string
+  protected readonly timeoutMs: number
+  protected readonly cooldownMs: number
+  protected readonly fetchImpl: typeof fetch
+  protected readonly now: () => number
+  protected readonly fallbackVoice: string
+  protected readonly makeError: (suffix: RemoteTtsErrorSuffix, message: string) => RemoteTtsError
+  protected voice: string
+  protected rate?: number
+  protected lastMime: string
+  private readonly fallbackFactory?: () => TtsEngine
   private fallbackEngine: TtsEngine | null = null
-  private inflight = new Set<AbortController>()
+  private readonly inflight = new Set<AbortController>()
   private closed = false
   private downUntil = 0
-  private lastError?: OpenAiTtsError
-  private lastMime: string
+  private lastError?: RemoteTtsError
 
-  private readonly options: OpenAiTtsOptions
-
-  constructor(options: OpenAiTtsOptions) {
-    this.options = options
-    // 配置缺失不抛（插件 apply 不能因此失败）：每句按不可用处理，有回退就走回退。
-    let url: string | null = null
-    try {
-      if (!options.baseUrl.trim() || !options.model.trim()) throw new OpenAiTtsError('openai_not_configured', 'openaiTts.baseUrl and openaiTts.model are required')
-      url = speechUrl(options.baseUrl)
-    } catch (e) {
-      this.configError = e instanceof OpenAiTtsError ? e : new OpenAiTtsError('openai_bad_url', String(e))
-    }
-    this.url = url
-    this.lastError = this.configError
-    this.voice = options.voice
-    this.format = options.responseFormat ?? 'mp3'
-    this.timeoutMs = options.timeoutMs ?? 8000
-    this.cooldownMs = options.cooldownMs ?? 30000
-    this.fetchImpl = options.fetchImpl ?? fetch
-    this.now = options.now ?? Date.now
-    this.lastMime = MIME[this.format]
+  constructor(init: RemoteTtsBaseInit) {
+    this.kind = init.kind
+    this.url = init.url
+    this.configError = init.configError
+    this.apiKey = init.apiKey ?? ''
+    this.timeoutMs = init.timeoutMs
+    this.cooldownMs = init.cooldownMs
+    this.fetchImpl = init.fetchImpl
+    this.now = init.now
+    this.fallbackFactory = init.fallback
+    this.fallbackVoice = init.fallbackVoice
+    this.makeError = init.makeError
+    this.voice = init.voice
+    this.lastMime = init.initialMime
+    this.lastError = init.configError
   }
 
   /** 最近一次成功合成所用格式（远程或回退引擎的 MIME 可能不同；并发请用 synthesizeWithMime）。 */
@@ -159,17 +180,35 @@ export class OpenAiTtsEngine implements TtsEngine {
 
   updateVoice(voice: string, rate?: number): void {
     // 空串/纯空白 = 回落到配置值（设置面板清空音色时，须用回配置而非残留旧音色）。
-    this.voice = voice.trim() || this.options.voice
+    this.voice = voice.trim() || this.fallbackVoice
     if (rate !== undefined && Number.isFinite(rate)) this.rate = rate
   }
+
+  protected resolveVoice(options: { voice?: string }): string {
+    return (options.voice || this.voice || '').trim()
+  }
+
+  protected resolveRate(options: { rate?: number }): number | undefined {
+    return options.rate ?? this.rate
+  }
+
+  protected abstract buildRequest(
+    input: string,
+    options: { voice?: string; rate?: number },
+  ): { headers: Record<string, string>; body: Record<string, unknown> }
+
+  protected abstract parseResponse(res: Response, signal: AbortSignal): Promise<{ buf: Buffer; mime: string }>
 
   async synthesize(text: string, options: { voice?: string; rate?: number } = {}): Promise<Buffer> {
     return (await this.synthesizeWithMime(text, options)).buf
   }
 
   /** 合成并**随结果返回**本句专属 MIME（B6：不从共享 this.lastMime 事后回读，并发异构容器不串味）。 */
-  async synthesizeWithMime(text: string, options: { voice?: string; rate?: number } = {}): Promise<{ buf: Buffer; mime: string }> {
-    if (this.closed) throw new OpenAiTtsError('openai_closed', 'remote TTS engine closed')
+  async synthesizeWithMime(
+    text: string,
+    options: { voice?: string; rate?: number } = {},
+  ): Promise<{ buf: Buffer; mime: string }> {
+    if (this.closed) throw this.makeError('closed', 'remote TTS engine closed')
     const input = stripEmotionTags(text).replace(/\s+/g, ' ').trim()
     if (input === '') return { buf: Buffer.alloc(0), mime: this.lastMime }
     if (this.now() >= this.downUntil) {
@@ -178,36 +217,25 @@ export class OpenAiTtsEngine implements TtsEngine {
         this.lastError = undefined
         return res
       } catch (e) {
-        if (this.closed) throw new OpenAiTtsError('openai_closed', 'remote TTS engine closed')
-        if ((e as Error).name === 'AbortError' && !(e instanceof OpenAiTtsError)) throw e
-        const err = e instanceof OpenAiTtsError ? e : new OpenAiTtsError('openai_unreachable', String(e))
+        if (this.closed) throw this.makeError('closed', 'remote TTS engine closed')
+        if ((e as Error).name === 'AbortError' && !(e instanceof RemoteTtsError)) throw e
+        const err = e instanceof RemoteTtsError ? e : this.makeError('unreachable', String(e))
         this.lastError = err
         this.downUntil = this.now() + this.cooldownMs
-        if (!this.options.fallback) throw err
+        if (!this.fallbackFactory) throw err
         console.warn(`[dsh-voice-mode] remote TTS failed, using the local fallback for ${this.cooldownMs} ms: ${redactSecrets(err)}`)
       }
     }
-    if (this.closed) throw new OpenAiTtsError('openai_closed', 'remote TTS engine closed')
+    if (this.closed) throw this.makeError('closed', 'remote TTS engine closed')
     return this.viaFallback(text, options)
   }
 
-  private async remote(input: string, options: { voice?: string; rate?: number }): Promise<{ buf: Buffer; mime: string }> {
-    if (this.url === null) throw this.configError!
-    const body: Record<string, unknown> = {
-      model: this.options.model,
-      input,
-      response_format: this.format,
-    }
-    // 音色为空时**不发该字段**：部分服务端把 voice:'' 当非法参数（400），而不发则用其默认音色。
-    // 设置面板里「自定义」场景常见「地址/模型填了、音色没填」，这里避免把可恢复配置变成 400。
-    const voice = (options.voice || this.voice || '').trim()
-    if (voice) body.voice = voice
-    const rate = options.rate ?? this.rate
-    if (rate !== undefined && rate > 0 && rate !== 1) body.speed = rate
-    if (this.options.instructions) body.instructions = this.options.instructions
-    const headers: Record<string, string> = { 'content-type': 'application/json' }
-    if (this.options.apiKey) headers.authorization = `Bearer ${this.options.apiKey}`
-
+  private async remote(
+    input: string,
+    options: { voice?: string; rate?: number },
+  ): Promise<{ buf: Buffer; mime: string }> {
+    if (this.url === null) throw this.configError ?? this.makeError('bad_url', 'remote TTS endpoint is not configured')
+    const { headers, body } = this.buildRequest(input, options)
     const ac = new AbortController()
     let timedOut = false
     const timer = setTimeout(() => {
@@ -226,34 +254,17 @@ export class OpenAiTtsEngine implements TtsEngine {
       })
       if (!res.ok) {
         // R5 复核：401 时厂商可能回显 key 片段，而这条消息会进日志 → 限流读取并先脱敏再拼（ADR-0013）。
-        const rawErr = await readResponseBytes(res, MAX_ERROR_BYTES, true).then((b) => b.toString('utf8'), () => '')
-        const detail = redactBodySnippet(rawErr)
-        throw new OpenAiTtsError('openai_http_error', `HTTP ${res.status}${detail ? `: ${detail}` : ''}`)
+        const detail = await readRedactedHttpErrorMessage(res, MAX_TTS_ERROR_BYTES, MAX_ERROR_MESSAGE_CHARS, ac.signal)
+        throw this.makeError('http_error', detail)
       }
-      const ctype = (res.headers.get('content-type') ?? '').toLowerCase()
-      const buf = await readResponseBytes(res, MAX_AUDIO_BYTES, false)
-      if (buf.length === 0) throw new OpenAiTtsError('openai_empty_audio', 'empty audio')
-      // 以真实字节为准：自建/代理常忽略 response_format（MiMo 实测过 mp3 请求返回 WAV）。
-      // 且 200 不等于音频：反代/网关可能回登录页 HTML——魔数未知且 content-type 非音频时必须判失败，
-      // 否则会被 sniff 兜底标成 audio/mpeg 照发，客户端解码出无声（A2 审计 Important）。
-      const sniffed = sniffAudioMime(buf, '')
-      let mime: string
-      if (sniffed) {
-        mime = sniffed
-      } else if (ctype.startsWith('audio/')) {
-        // 反代/网关可能用 audio/* 声称成功却回 HTML/JSON（200 不等于音频）：正文像文本即拒。
-        const head = buf.subarray(0, 64).toString('utf8').trimStart()
-        if (head.startsWith('<') || head.startsWith('{') || head.startsWith('[')) {
-          throw new OpenAiTtsError('openai_bad_payload', 'audio content-type but textual body')
-        }
-        mime = ctype.split(';')[0].trim()
-      } else {
-        throw new OpenAiTtsError('openai_bad_payload', `non-audio response (content-type: ${ctype || 'none'})`)
-      }
-      this.lastMime = mime
-      return { buf, mime }
+      const out = await this.parseResponse(res, ac.signal)
+      this.lastMime = out.mime
+      return out
     } catch (e) {
-      if (timedOut) throw new OpenAiTtsError('openai_timeout', `no audio within ${this.timeoutMs} ms`)
+      if (timedOut) throw this.makeError('timeout', `no audio within ${this.timeoutMs} ms`)
+      // 打断（interrupt/close）可能落在 fetch 或响应体读取任意阶段：统一归成 AbortError，
+      // 让 synthesizeWithMime 不计为故障、不触发 fallback/冷却（与旧实现 fetch 抛 AbortError 同语义）。
+      if (ac.signal.aborted) throw abortError()
       throw e
     } finally {
       clearTimeout(timer)
@@ -261,12 +272,15 @@ export class OpenAiTtsEngine implements TtsEngine {
     }
   }
 
-  private async viaFallback(text: string, options: { voice?: string; rate?: number }): Promise<{ buf: Buffer; mime: string }> {
-    if (this.closed) throw new OpenAiTtsError('openai_closed', 'remote TTS engine closed')
-    if (!this.options.fallback) {
-      throw this.lastError ?? new OpenAiTtsError('openai_unreachable', 'remote TTS unavailable')
+  private async viaFallback(
+    text: string,
+    options: { voice?: string; rate?: number },
+  ): Promise<{ buf: Buffer; mime: string }> {
+    if (this.closed) throw this.makeError('closed', 'remote TTS engine closed')
+    if (!this.fallbackFactory) {
+      throw this.lastError ?? this.makeError('unreachable', 'remote TTS unavailable')
     }
-    this.fallbackEngine ??= this.options.fallback()
+    this.fallbackEngine ??= this.fallbackFactory()
     // 回退引擎用它自己的音色（远程音色名对本地引擎无意义），只沿用语速。
     const fb = this.fallbackEngine
     const rateOpt = { rate: options.rate ?? this.rate }
@@ -285,16 +299,17 @@ export class OpenAiTtsEngine implements TtsEngine {
 
   status(): TtsEngineStatus {
     const fallingBack = this.now() < this.downUntil
+    const err = this.lastError ?? this.configError
     return {
-      engine: 'openai',
-      // 未配置（baseUrl/model 缺失）即非就绪：ready 与 error 必须一致，
-      // 不得出现 ready=true 却带 openai_not_configured 的矛盾态。
+      engine: this.kind,
+      // 未配置（baseUrl/model/key 缺失）即非就绪：ready 与 error 必须一致，
+      // 不得出现 ready=true 却带 *_not_configured 的矛盾态。
       ready: !fallingBack && !this.configError,
       loading: false,
-      error: this.lastError?.message,
-      errorCode: this.lastError?.code,
+      error: err?.message,
+      errorCode: err?.code,
       // 2026-11-20 UX：只回布尔——状态卡据此提示「缺 API Key」，绝不回传 key。
-      keyPresent: Boolean(this.options.apiKey && this.options.apiKey.trim().length > 0),
+      keyPresent: Boolean(this.apiKey && this.apiKey.trim().length > 0),
     }
   }
 
@@ -307,105 +322,101 @@ export class OpenAiTtsEngine implements TtsEngine {
   }
 }
 
+export class OpenAiTtsEngine extends RemoteTtsEngineBase {
+  private readonly options: OpenAiTtsOptions
+
+  constructor(options: OpenAiTtsOptions) {
+    // 配置缺失不抛（插件 apply 不能因此失败）：每句按不可用处理，有回退就走回退。
+    let url: string | null = null
+    let configError: OpenAiTtsError | undefined
+    try {
+      if (!options.baseUrl.trim() || !options.model.trim()) throw new OpenAiTtsError('openai_not_configured', 'openaiTts.baseUrl and openaiTts.model are required')
+      url = speechUrl(options.baseUrl)
+    } catch (e) {
+      configError = e instanceof OpenAiTtsError ? e : new OpenAiTtsError('openai_bad_url', String(e))
+    }
+    const format = options.responseFormat ?? 'mp3'
+    super({
+      kind: 'openai',
+      url,
+      configError,
+      voice: options.voice,
+      fallbackVoice: options.voice,
+      apiKey: options.apiKey,
+      timeoutMs: options.timeoutMs ?? 8000,
+      cooldownMs: options.cooldownMs ?? 30000,
+      fallback: options.fallback,
+      fetchImpl: options.fetchImpl ?? fetch,
+      now: options.now ?? Date.now,
+      initialMime: MIME[format],
+      makeError: (suffix, message) => new OpenAiTtsError(`openai_${suffix}`, message),
+    })
+    this.options = options
+  }
+
+  protected buildRequest(
+    input: string,
+    options: { voice?: string; rate?: number },
+  ): { headers: Record<string, string>; body: Record<string, unknown> } {
+    const body: Record<string, unknown> = {
+      model: this.options.model,
+      input,
+      response_format: this.options.responseFormat ?? 'mp3',
+    }
+    // 音色为空时**不发该字段**：部分服务端把 voice:'' 当非法参数（400），而不发则用其默认音色。
+    // 设置面板里「自定义」场景常见「地址/模型填了、音色没填」，这里避免把可恢复配置变成 400。
+    const voice = this.resolveVoice(options)
+    if (voice) body.voice = voice
+    const rate = this.resolveRate(options)
+    if (rate !== undefined && rate > 0 && rate !== 1) body.speed = rate
+    if (this.options.instructions) body.instructions = this.options.instructions
+    const headers: Record<string, string> = { 'content-type': 'application/json' }
+    if (this.apiKey) headers.authorization = `Bearer ${this.apiKey}`
+    return { headers, body }
+  }
+
+  protected async parseResponse(res: Response, signal: AbortSignal): Promise<{ buf: Buffer; mime: string }> {
+    const ctype = (res.headers.get('content-type') ?? '').toLowerCase()
+    const buf = Buffer.from(
+      await readBoundedStreamBytes(res, MAX_AUDIO_BYTES, signal, () =>
+        this.makeError('too_large', `audio response exceeds ${MAX_AUDIO_BYTES} bytes`),
+      ),
+    )
+    if (buf.length === 0) throw this.makeError('empty_audio', 'empty audio')
+    // 以真实字节为准：自建/代理常忽略 response_format（MiMo 实测过 mp3 请求返回 WAV）。
+    // 且 200 不等于音频：反代/网关可能回登录页 HTML——魔数未知且 content-type 非音频时必须判失败，
+    // 否则会被 sniff 兜底标成 audio/mpeg 照发，客户端解码出无声（A2 审计 Important）。
+    const sniffed = sniffAudioMime(buf, '')
+    let mime: string
+    if (sniffed) {
+      mime = sniffed
+    } else if (ctype.startsWith('audio/')) {
+      // 反代/网关可能用 audio/* 声称成功却回 HTML/JSON（200 不等于音频）：正文像文本即拒。
+      const head = buf.subarray(0, 64).toString('utf8').trimStart()
+      if (head.startsWith('<') || head.startsWith('{') || head.startsWith('[')) {
+        throw this.makeError('bad_payload', 'audio content-type but textual body')
+      }
+      mime = ctype.split(';')[0].trim()
+    } else {
+      throw this.makeError('bad_payload', `non-audio response (content-type: ${ctype || 'none'})`)
+    }
+    this.lastMime = mime
+    return { buf, mime }
+  }
+}
+
 /**
  * E1 在线预设（一手文档核实，2026-11-18；单价为时点价，下单前重查）。
  * key 永不进预设表：各家 key 一律走 Config 文件 openaiTts.apiKey（host-only，不经过浏览器）。
+ * 数据由 @voice-mode/core 的 TTS_OPENAI_PRESETS 统一维护，voice-catalog 投影成 DSH 四字段形状
+ * （baseUrl/model/voice/voices），不把 core 的 requiresKey 等元数据下发到浏览器。
  */
-export interface OpenAiPreset {
-  baseUrl: string
-  model: string
-  /** 客户端「填入示例音色」按钮的取值（SiliconFlow 形如 model:voice）。 */
-  voice: string
-  /** 该服务的可选音色全表（2026-11-20 级联重构：先选服务再选音色的数据地基）。
-   *  每项均为可直接填入 voice 字段的完整取值；`voice` 必须为其中之一（默认首选项）。
-   *  厂商改名/下线时列表会旧——UI 永远保留「自定义手输」兜底，旧了也能自己填。 */
-  voices: string[]
-}
+export { OPENAI_PRESETS, type OpenAiPreset } from './voice-catalog.ts'
+export { TTS_OPENAI_PRESETS } from './voice-catalog.ts'
 
-/**
- * E1 在线预设表（单一真源；经 GET /voice-mode/presets 下发给设置卡片，客户端不再自维护）。
- *
- * 每个预设置 baseUrl/model/voice 三项**均有一手出处**，避免用户选完直接 400：
- * - siliconflow-cosyvoice2 / siliconflow-fish：硅基流动官方「语音合成」文档给出的
- *   端点 `POST /v1/audio/speech`、`voice` 必须写成 `模型名:音色名`（文档明确举例
- *   `FunAudioLLM/CosyVoice2-0.5B:alex` 与 `fishaudio/fish-speech-1.5:anna`）。
- * - openrouter-openai：OpenRouter 官方 TTS 文档（2026-05-01 公告，/api/v1/audio/speech），
- *   示例 slug 为带日期的 `openai/gpt-4o-mini-tts-2025-12-15`。
- * - openai-official：OpenAI 官方 Text-to-speech 指南（/v1/audio/speech，gpt-4o-mini-tts，
- *   官方推荐 marin/cedar）。
- * - selfhosted-*：本地容器（Kokoro-FastAPI 8880 / vLLM-Omni 8000），端点与音色由用户部署决定。
- *
- * key 解析：`openaiTts.apiKeys[预设 id]` 优先，其次 `openaiTts.apiKey`（见 resolveOpenAiApiKey）。
- * 这样多家服务商可各配一把 key，切换预设不必再手改；key 只在宿主侧，不进 /presets、/config。
- */
-/** 预设是否属于「必须带鉴权 key」的托管服务（自建/自定义不强制，避免误报）。 */
+/** 预设是否属于「必须带鉴权 key」的托管服务（走 core 的显式 requiresKey 元数据，不按 id 前缀猜）。 */
 export function presetRequiresKey(presetId: string | null | undefined): boolean {
-  if (!presetId) return false
-  if (!Object.prototype.hasOwnProperty.call(OPENAI_PRESETS, presetId)) return false
-  return !presetId.startsWith('selfhosted-')
-}
-
-// 硅基 8 系统预设音色（一手：docs.siliconflow.com TTS 指南 §2.1，2026-11-20 核实）：
-// 男声 alex/benjamin/charles/david，女声 anna/bella/claire/diana；请求时须加模型前缀。
-const SILICONFLOW_SYSTEM_VOICES = ['alex', 'benjamin', 'charles', 'david', 'anna', 'bella', 'claire', 'diana']
-// OpenAI TTS 全量音色（一手：OpenAI API Reference create speech；marin/cedar 为 gpt-4o-mini-tts 官方推荐）。
-const OPENAI_API_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'marin', 'cedar', 'nova', 'onyx', 'sage', 'shimmer']
-
-export const OPENAI_PRESETS: Record<string, OpenAiPreset> = {
-  'siliconflow-cosyvoice2': {
-    baseUrl: 'https://api.siliconflow.cn/v1',
-    model: 'FunAudioLLM/CosyVoice2-0.5B',
-    voice: 'FunAudioLLM/CosyVoice2-0.5B:alex',
-    voices: SILICONFLOW_SYSTEM_VOICES.map((v) => `FunAudioLLM/CosyVoice2-0.5B:${v}`),
-  },
-  'siliconflow-fish': {
-    baseUrl: 'https://api.siliconflow.cn/v1',
-    model: 'fishaudio/fish-speech-1.5',
-    voice: 'fishaudio/fish-speech-1.5:anna',
-    voices: SILICONFLOW_SYSTEM_VOICES.map((v) => `fishaudio/fish-speech-1.5:${v}`),
-  },
-  // OpenRouter 官方 TTS 文档（2026-05-01 公告）：POST /api/v1/audio/speech，
-  // 示例模型 slug 为带日期的 `openai/gpt-4o-mini-tts-2025-12-15`、voice `alloy`、response_format mp3。
-  // OpenRouter 透传 OpenAI 语音名，故沿用 OpenAI 全量音色表。
-  'openrouter-openai': {
-    baseUrl: 'https://openrouter.ai/api/v1',
-    model: 'openai/gpt-4o-mini-tts-2025-12-15',
-    voice: 'alloy',
-    voices: [...OPENAI_API_VOICES],
-  },
-  // OpenAI 官方（docs: /v1/audio/speech，模型 gpt-4o-mini-tts，官方推荐 marin/cedar 音质最佳）。
-  'openai-official': {
-    baseUrl: 'https://api.openai.com/v1',
-    model: 'gpt-4o-mini-tts',
-    voice: 'marin',
-    voices: [...OPENAI_API_VOICES],
-  },
-  // 自建示例（本机地址为占位；无鉴权时 key 留空即可）：
-  //   Kokoro-FastAPI / LocalAI 的 OpenAI 兼容面，Kokoro 音色名取自本插件本地目录（zf_xiaobei 等）。
-  //   仅收录命名中文音色（与本地 Kokoro 一致）；其余 100+ 数字 sid 音色走「自定义手输」。
-  'selfhosted-kokoro': {
-    baseUrl: 'http://127.0.0.1:8880/v1',
-    model: 'kokoro',
-    voice: 'zf_xiaobei',
-    voices: ['zf_xiaobei', 'zf_xiaoni', 'zf_xiaoxiao', 'zf_xiaoyi'],
-  },
-  // Groq 官方 API Reference「Create speech」：POST /openai/v1/audio/speech（base 为
-  // https://api.groq.com/openai/v1），模型 playai-tts，音色列表形如 Fritz-PlayAI。
-  // 注意（2026-11-20 核实）：上游已有仓库把 playai-tts 标记为 decommissioned 并迁移到 Orpheus；
-  // 此处仅保留文档示例音色 + 自定义手输，若 Groq 下线该模型，用户切 Orpheus 端点手填即可。
-  'groq-playai': {
-    baseUrl: 'https://api.groq.com/openai/v1',
-    model: 'playai-tts',
-    voice: 'Fritz-PlayAI',
-    voices: ['Fritz-PlayAI'],
-  },
-  //   vLLM-Omni（ADR-0013 实测过 VoxCPM2 / Qwen3-TTS 部署）。音色名取决于部署的模型，保留默认 + 手输。
-  'selfhosted-vllm': {
-    baseUrl: 'http://127.0.0.1:8000/v1',
-    model: 'tts-1',
-    voice: 'default',
-    voices: ['default'],
-  },
+  return ttsPresetRequiresKey(presetId)
 }
 
 /**
