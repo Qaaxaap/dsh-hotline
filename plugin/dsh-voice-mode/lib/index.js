@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "116c47c";
+globalThis.__DSHVM_BUILD_TAG__ = "e8b5218";
 
 // src/index.ts
 import z2 from "@deepseek-ai/schemastery";
@@ -1387,6 +1387,62 @@ function makeIdleWatch(ac, ms) {
   };
   return { kick, stop };
 }
+async function pumpBodyToFile(opts) {
+  const { body, partPath, append, ac, onChunk, onBytes } = opts;
+  const reader = body.getReader();
+  const sink = createWriteStream(partPath, append ? { flags: "a" } : {});
+  let written = 0;
+  let failed = false;
+  let wakeDrain = null;
+  await new Promise((resolve, reject) => {
+    sink.on("error", (e) => {
+      if (failed) return;
+      failed = true;
+      ac.abort(e);
+      wakeDrain?.();
+      wakeDrain = null;
+      void reader.cancel(e).catch(() => void 0);
+      reject(e);
+    });
+    sink.on("finish", () => resolve());
+    void (async () => {
+      try {
+        for (; ; ) {
+          if (failed) return;
+          const { done, value } = await reader.read();
+          if (done || failed) break;
+          onChunk();
+          written += value.byteLength;
+          if (!sink.write(value)) {
+            await new Promise((r) => {
+              if (failed) {
+                r();
+                return;
+              }
+              wakeDrain = r;
+              sink.once("drain", () => {
+                wakeDrain = null;
+                r();
+              });
+            });
+            if (failed) return;
+            onChunk();
+          }
+          onBytes?.(written);
+        }
+        if (!failed) sink.end();
+      } catch (e) {
+        if (!failed) {
+          failed = true;
+          sink.destroy(e);
+          void reader.cancel(e).catch(() => void 0);
+          reject(e);
+        }
+      }
+    })();
+  });
+  return written;
+}
 async function fetchWithHeadersTimeout(url, init, ac = new AbortController()) {
   const timer = setTimeout(() => ac.abort(new Error("model fetch headers timeout")), MODEL_FETCH_HEADERS_TIMEOUT_MS);
   try {
@@ -1470,62 +1526,21 @@ async function downloadVerified(opts) {
     const total = Number(res.headers.get("content-length") ?? 0) + resume;
     const src = res.body;
     if (!src) return false;
-    const sink = createWriteStream(partPath, resume > 0 ? { flags: "a" } : {});
-    const reader = src.getReader();
-    let received = resume;
-    await new Promise((resolve, reject) => {
-      let failed = false;
-      let wakeDrain = null;
-      sink.on("error", (e) => {
-        if (failed) return;
-        failed = true;
-        ac.abort(e);
-        wakeDrain?.();
-        wakeDrain = null;
-        void reader.cancel(e).catch(() => void 0);
-        reject(e);
-      });
-      sink.on("finish", () => resolve());
-      void (async () => {
-        try {
-          for (; ; ) {
-            if (failed) return;
-            const { done, value } = await reader.read();
-            if (done || failed) break;
-            idle.kick();
-            received += value.byteLength;
-            if (!sink.write(value)) {
-              await new Promise((r) => {
-                if (failed) {
-                  r();
-                  return;
-                }
-                wakeDrain = r;
-                sink.once("drain", () => {
-                  wakeDrain = null;
-                  r();
-                });
-              });
-              if (failed) return;
-              idle.kick();
-            }
-            if (total > 0) {
-              broadcast("asr-progress", {
-                file: spec.file,
-                percent: Math.min(100, Math.round(received / total * 100))
-              });
-            }
-          }
-          if (!failed) sink.end();
-        } catch (e) {
-          if (!failed) {
-            failed = true;
-            sink.destroy(e);
-            void reader.cancel(e).catch(() => void 0);
-            reject(e);
-          }
+    await pumpBodyToFile({
+      body: src,
+      partPath,
+      append: resume > 0,
+      ac,
+      onChunk: () => idle.kick(),
+      // I-2：收到字节即重置
+      onBytes: (written) => {
+        if (total > 0) {
+          broadcast("asr-progress", {
+            file: spec.file,
+            percent: Math.min(100, Math.round((resume + written) / total * 100))
+          });
         }
-      })();
+      }
     });
     idle.stop();
     const actual = await sha256OfFile(partPath).catch(() => "");
@@ -1644,57 +1659,14 @@ async function ensureModelTree(opts) {
               continue;
             }
             idle.kick();
-            const reader = res.body?.getReader();
-            if (!reader) continue;
-            const sink = createWriteStream(partPath);
-            let size = 0;
-            await new Promise((resolve, reject) => {
-              let failed = false;
-              let wakeDrain = null;
-              sink.on("error", (e) => {
-                if (failed) return;
-                failed = true;
-                ac.abort(e);
-                wakeDrain?.();
-                wakeDrain = null;
-                void reader.cancel(e).catch(() => void 0);
-                reject(e);
-              });
-              sink.on("finish", resolve);
-              void (async () => {
-                try {
-                  for (; ; ) {
-                    if (failed) return;
-                    const r = await reader.read();
-                    if (r.done || failed) break;
-                    idle.kick();
-                    size += r.value.byteLength;
-                    if (!sink.write(r.value)) {
-                      await new Promise((r2) => {
-                        if (failed) {
-                          r2();
-                          return;
-                        }
-                        wakeDrain = r2;
-                        sink.once("drain", () => {
-                          wakeDrain = null;
-                          r2();
-                        });
-                      });
-                      if (failed) return;
-                      idle.kick();
-                    }
-                  }
-                  if (!failed) sink.end();
-                } catch (e) {
-                  if (!failed) {
-                    failed = true;
-                    sink.destroy(e);
-                    void reader.cancel(e).catch(() => void 0);
-                    reject(e);
-                  }
-                }
-              })();
+            const body = res.body;
+            if (!body) continue;
+            const size = await pumpBodyToFile({
+              body,
+              partPath,
+              append: false,
+              ac,
+              onChunk: () => idle.kick()
             });
             if (size > 0) {
               await rename(partPath, localPath);
@@ -2441,8 +2413,8 @@ function handleAsrRequest(asr, activeSessionId, req, res) {
     if (received > MAX_ASR_BYTES) {
       tooLarge = true;
       req.pause?.();
+      res.once("finish", () => req.destroy());
       respondJson(res, 413, { code: "payload_too_large", error: "pcm payload too large" });
-      req.resume?.();
       return;
     }
     chunks.push(c);
@@ -3287,7 +3259,15 @@ function createSherpaLocalEngine(options) {
       resolve: (r) => (clearTimeout(timer), resolve(r)),
       reject: (e) => (clearTimeout(timer), reject(e))
     });
-    child.send({ id, ...msg });
+    try {
+      child.send({ id, ...msg });
+    } catch (e) {
+      if (pending.delete(id)) {
+        clearTimeout(timer);
+        if (msg.type !== "close") void respawnChild();
+        reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    }
   });
   const rejectAll = (e, owner) => {
     for (const [id, p2] of pending) {
@@ -6606,11 +6586,17 @@ function collectBody(req, res, maxBytes, onBody) {
   req.on("end", () => {
     if (tooLarge) return;
     const body = Buffer.concat(chunks).toString("utf8");
+    const fail = (error) => {
+      console.warn(`[dsh-voice-mode] request handler failed: ${redactSecrets(error)}`);
+      if (!res.writableEnded && !res.destroyed) {
+        respondJson2(res, 500, { code: "internal", error: "internal error" });
+      }
+    };
     try {
       const r = onBody(body);
-      if (r && typeof r.then === "function") r.catch(() => {
-      });
-    } catch {
+      if (r && typeof r.then === "function") r.then(void 0, fail);
+    } catch (error) {
+      fail(error);
     }
   });
   req.on("error", () => {
@@ -6670,6 +6656,7 @@ export {
   OpenAiTtsConfig,
   VoiceSettingsSchema,
   apply,
+  collectBody,
   createVoiceSettingsSchema,
   inject,
   name

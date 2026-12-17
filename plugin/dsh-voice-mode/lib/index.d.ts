@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type z from '@deepseek-ai/schemastery'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 
 export declare const name = 'voice-mode'
 export declare const inject: string[]
@@ -125,3 +126,11 @@ export interface Config {
 export declare const Config: z<Config>
 
 export declare function apply(ctx: Context, config: Config): void
+
+/** 有界请求体收集；异步回调异常会记录日志并在响应未发送时补 500。 */
+export declare function collectBody(
+  req: IncomingMessage,
+  res: ServerResponse,
+  maxBytes: number,
+  onBody: (body: string) => void | Promise<void>,
+): void

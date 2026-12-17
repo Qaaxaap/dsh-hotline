@@ -1,4 +1,4 @@
-globalThis.__DSHVM_BUILD_TAG__ = "116c47c";
+globalThis.__DSHVM_BUILD_TAG__ = "e8b5218";
 window.__ModuleLoader__.load({ id: "dsh-voice-mode", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -654,7 +654,8 @@ var FixtureRecorder = class {
       document.body.appendChild(a);
       a.click();
       a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1e4);
+      const revokeTimer = setTimeout(() => URL.revokeObjectURL(url), 1e4);
+      revokeTimer.unref?.();
       console.log(
         `[dsh-voice][rec] \u5DF2\u4FDD\u5B58 ${name2}\uFF1A${this.frames.length} \u5E27 / ${(durationMs / 1e3).toFixed(1)}s / \u6807\u6CE8 ${this.marks.length} \u6761 / \u68C0\u6D4B\u5F80\u8FD4 ${this.detects.length} \u6B21`
       );
@@ -6216,7 +6217,7 @@ function useHostPresets() {
   const [nonce, setNonce] = (0, import_react2.useState)(0);
   (0, import_react2.useEffect)(() => {
     let alive = true;
-    void fetch(location.origin + BASE_PATH + "/presets").then((res) => res.ok ? res.json() : null).then((data) => {
+    void fetch(location.origin + BASE_PATH + "/presets", { signal: AbortSignal.timeout(8e3) }).then((res) => res.ok ? res.json() : null).then((data) => {
       if (alive && data?.presets) setPresets(data.presets);
     }).catch(() => void 0);
     return () => {
@@ -6699,7 +6700,7 @@ function VoiceSettingsCard({
   (0, import_react2.useEffect)(() => {
     if (engine !== "edge") return;
     let alive = true;
-    void fetch(location.origin + BASE_PATH + "/voices").then((res) => res.ok ? res.json() : null).then((data) => {
+    void fetch(location.origin + BASE_PATH + "/voices", { signal: AbortSignal.timeout(35e3) }).then((res) => res.ok ? res.json() : null).then((data) => {
       if (alive && Array.isArray(data?.voices) && data.voices.length > 0) setEdgeRaw(data.voices);
     }).catch(() => void 0);
     return () => {
@@ -7289,7 +7290,7 @@ var presetVoiceCache = null;
 async function fetchPresetVoice(presetId) {
   if (!presetVoiceCache) {
     try {
-      const res = await fetch(`${BASE_PATH2}/presets`);
+      const res = await fetch(`${BASE_PATH2}/presets`, { signal: AbortSignal.timeout(TOGGLE_TIMEOUT_MS) });
       if (!res.ok) return null;
       const data = await res.json();
       const next = {};
@@ -7624,6 +7625,8 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
     }
   };
   let ctx = null;
+  let closed = false;
+  let stateChangeHandler = null;
   let duckGain = null;
   let analyser = null;
   let levelBuf = null;
@@ -7632,6 +7635,7 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
   let decoding = false;
   const captionQueue = [];
   const warm = () => {
+    if (closed) return;
     if (ctx) {
       void ctx.resume?.();
       return;
@@ -7651,19 +7655,28 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
         duckGain.connect(ctx.destination);
       }
       try {
-        ctx.addEventListener?.("statechange", () => {
+        stateChangeHandler = () => {
           if (ctx && ctx.state !== "running" && (activeSrcs.size > 0 || pending.length > 0)) armResumeWatchdog();
-        });
+        };
+        ctx.addEventListener?.("statechange", stateChangeHandler);
       } catch {
+        stateChangeHandler = null;
       }
       void ctx.resume?.();
     } catch {
+      if (ctx && stateChangeHandler) {
+        try {
+          ctx.removeEventListener?.("statechange", stateChangeHandler);
+        } catch {
+        }
+      }
+      stateChangeHandler = null;
       ctx = null;
     }
   };
   let resumeWatchdog = null;
   const armResumeWatchdog = () => {
-    if (!ctx || ctx.state === "running" || resumeWatchdog !== null) return;
+    if (closed || !ctx || ctx.state === "running" || resumeWatchdog !== null) return;
     const startedAt = Date.now();
     resumeWatchdog = setInterval(() => {
       if (!ctx || ctx.state === "running" || Date.now() - startedAt > 5e3) {
@@ -7697,6 +7710,7 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
     }, waitMs);
   };
   const playFallback = () => {
+    if (closed) return;
     const frame = pending.shift() ?? null;
     if (!frame) {
       revokeFallbackUrl();
@@ -7814,6 +7828,7 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
   };
   return {
     push(frame) {
+      if (closed) return;
       warm();
       if (fallback || !ctx) {
         pending.push(frame);
@@ -7855,9 +7870,59 @@ function createAudioEngine(setUi, onPlayed, onPlaybackRef, onAllPlayed) {
     },
     /** Issue #78：上下文被挂起且有在途音频时主动恢复（可见性恢复等时机调用）。 */
     recoverIfSuspended() {
+      if (closed) return;
       if (ctx && ctx.state !== "running" && (activeSrcs.size > 0 || pending.length > 0)) {
         void ctx.resume?.();
         armResumeWatchdog();
+      }
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      if (resumeWatchdog !== null) {
+        clearInterval(resumeWatchdog);
+        resumeWatchdog = null;
+      }
+      clearFallbackGuard();
+      fallbackGen++;
+      fallbackBusy = false;
+      pending.length = 0;
+      captionQueue.length = 0;
+      for (const src of activeSrcs) {
+        src.onended = null;
+        try {
+          src.stop();
+        } catch {
+        }
+      }
+      activeSrcs.clear();
+      revokeFallbackUrl();
+      try {
+        fallbackAudio.pause();
+      } catch {
+      }
+      fallbackAudio.onended = null;
+      fallbackAudio.onerror = null;
+      fallbackAudio.onplaying = null;
+      const closingCtx = ctx;
+      const handler = stateChangeHandler;
+      stateChangeHandler = null;
+      ctx = null;
+      duckGain = null;
+      analyser = null;
+      levelBuf = null;
+      nextEndAt = 0;
+      if (closingCtx) {
+        if (handler) {
+          try {
+            closingCtx.removeEventListener?.("statechange", handler);
+          } catch {
+          }
+        }
+        try {
+          void closingCtx.close?.()?.catch?.(() => void 0);
+        } catch {
+        }
       }
     },
     resetFallback() {
@@ -8173,6 +8238,18 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
       }
     }
   };
+  let ttsErrorTimer = null;
+  const scheduleErrorClear = (msg, ms) => {
+    if (ttsErrorTimer) clearTimeout(ttsErrorTimer);
+    ttsErrorTimer = setTimeout(() => {
+      ttsErrorTimer = null;
+      if (ui.error === msg) {
+        ui.error = null;
+        notify();
+      }
+    }, ms);
+    ttsErrorTimer?.unref?.();
+  };
   const connect = () => {
     if (source) return;
     source = new EventSource(`${location.origin}${basePath}/stream?tabId=${encodeURIComponent(TAB_ID)}`);
@@ -8371,12 +8448,7 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
         ui.ttsNotice = msg;
         if (down && p.streak === 2) {
           ui.error = msg;
-          setTimeout(() => {
-            if (ui.error === msg) {
-              ui.error = null;
-              notify();
-            }
-          }, 8e3);
+          scheduleErrorClear(msg, 8e3);
         }
         notify();
         debugLog("tts-skip", { text: (p.text ?? "").slice(0, 40), streak: p.streak });
@@ -8391,12 +8463,7 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
           ui.ttsNotice = failMsg;
           ui.error = failMsg;
           notify();
-          setTimeout(() => {
-            if (ui.error === failMsg) {
-              ui.error = null;
-              notify();
-            }
-          }, 3e3);
+          scheduleErrorClear(failMsg, 3e3);
         }
       } catch {
       }
@@ -8857,9 +8924,17 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
         clearTimeout(noticeTimer);
         noticeTimer = null;
       }
+      if (ttsErrorTimer) {
+        clearTimeout(ttsErrorTimer);
+        ttsErrorTimer = null;
+      }
       clearCaptionLinger();
       captionPinned = false;
       ui.captionLinger = false;
+      backchannelHoldUntil = 0;
+      refActive = false;
+      refChunks.length = 0;
+      refTotal = 0;
       source?.close();
       source = null;
       try {
@@ -8874,6 +8949,11 @@ function createVoiceBus(basePath = BASE_PATH2, ctx, replayLimits) {
       } finally {
         skippingAudio = false;
       }
+      engine.close();
+      curSentenceId = null;
+      curChunks = [];
+      curBytes = 0;
+      curChunkCount = 0;
       listeners2.clear();
       audioListeners.clear();
     }
