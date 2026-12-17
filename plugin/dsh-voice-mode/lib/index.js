@@ -1,13 +1,12 @@
-globalThis.__DSHVM_BUILD_TAG__ = "e8b5218";
+globalThis.__DSHVM_BUILD_TAG__ = "6962bb7";
 
-// src/index.ts
+// src/settings-schema.ts
+import { homedir } from "node:os";
+import { join } from "node:path";
 import z2 from "@deepseek-ai/schemastery";
-import { dirname as dirname2, join as join5 } from "node:path";
-import { homedir as homedir2 } from "node:os";
-import { rm } from "node:fs/promises";
 
-// src/asr-host.ts
-import { statSync } from "node:fs";
+// src/asr-replacements.ts
+import z from "@deepseek-ai/schemastery";
 
 // node_modules/.pnpm/@voice-mode+core@file+vendor+voice-mode-core-0.1.0.tgz/node_modules/@voice-mode/core/dist/segmenter.js
 var DEFAULT_TABLE_PLACEHOLDER = "\u6B64\u5904\u7701\u7565\u4E00\u4E2A\u8868\u683C\u3002";
@@ -825,24 +824,24 @@ function redactSecrets(text) {
     out = out.replace(re, "<redacted>");
   return out;
 }
-function redactBodySnippet(body, maxLength = 200) {
-  const raw = coerceText(body);
-  if (maxLength <= 0)
-    return "";
-  const preWindow = Math.max(maxLength * 4, 2048);
-  return redactSecrets(raw.slice(0, preWindow)).slice(0, maxLength);
-}
 
 // node_modules/.pnpm/@voice-mode+core@file+vendor+voice-mode-core-0.1.0.tgz/node_modules/@voice-mode/core/dist/engine-kind.js
 var LOCAL_TTS_ENGINE_KINDS = ["system", "vits-wasm", "kokoro-daemon"];
+var CLOUD_TTS_ENGINE_KINDS = ["openai-compat", "mimo"];
 function isLocalTtsEngine(value) {
   return LOCAL_TTS_ENGINE_KINDS.includes(value);
+}
+function isCloudTtsEngine(value) {
+  return CLOUD_TTS_ENGINE_KINDS.includes(value);
 }
 function usesBilingualSample(value) {
   return value === "kokoro-daemon" || value === "openai-compat" || value === "mimo";
 }
 
 // node_modules/.pnpm/@voice-mode+core@file+vendor+voice-mode-core-0.1.0.tgz/node_modules/@voice-mode/core/dist/voice-catalog.js
+var MIMO_DEFAULT_BASE_URL = "https://api.xiaomimimo.com/v1";
+var MIMO_DEFAULT_MODEL = "mimo-v2.5-tts";
+var MIMO_DEFAULT_VOICE = "mimo_default";
 var VITS_SPEAKERS = [
   { name: "suyingxue", sid: 0, zh: "\u7D20\u6620\u96EA", en: "Su Yingxue", gender: "F" },
   { name: "gunian", sid: 1, zh: "\u987E\u5FF5", en: "Gu Nian", gender: "M" },
@@ -1062,8 +1061,142 @@ var TTS_OPENAI_PRESETS = {
     requiresKey: false
   }
 };
+function resolveTtsOpenAiPreset(presetId) {
+  return Object.hasOwn(TTS_OPENAI_PRESETS, presetId) ? TTS_OPENAI_PRESETS[presetId] : null;
+}
+function ttsPresetRequiresKey(presetId) {
+  if (!presetId)
+    return false;
+  const preset = resolveTtsOpenAiPreset(presetId);
+  return preset ? preset.requiresKey : false;
+}
+
+// node_modules/.pnpm/@voice-mode+core@file+vendor+voice-mode-core-0.1.0.tgz/node_modules/@voice-mode/core/dist/http-stream.js
+var UTF8_DECODER = new TextDecoder("utf-8");
+function toError(reason, fallbackMessage = "aborted") {
+  if (reason instanceof Error) {
+    return reason;
+  }
+  if (typeof reason === "string" && reason.length > 0) {
+    return new Error(reason);
+  }
+  return new Error(fallbackMessage);
+}
+function raceAbort(promise, signal) {
+  if (signal.aborted) {
+    return Promise.reject(toError(signal.reason));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      reject(toError(signal.reason));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then((val) => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(val);
+    }, (err) => {
+      signal.removeEventListener("abort", onAbort);
+      reject(toError(err, "request failed"));
+    });
+  });
+}
+async function readBoundedStreamBytes(res, maxBytes, signal, createTooLargeError) {
+  const declaredLen = Number(res.headers.get("content-length") ?? "");
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    await res.body?.cancel().catch(() => void 0);
+    throw createTooLargeError();
+  }
+  if (!res.body || typeof res.body.getReader !== "function") {
+    const ab = await raceAbort(res.arrayBuffer(), signal);
+    if (ab.byteLength > maxBytes) {
+      throw createTooLargeError();
+    }
+    return new Uint8Array(ab);
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (; ; ) {
+      const { done, value } = await raceAbort(reader.read(), signal);
+      if (done)
+        break;
+      if (!value || value.byteLength === 0)
+        continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => void 0);
+        throw createTooLargeError();
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+async function readRedactedHttpErrorMessage(res, maxErrorBytes, maxMessageChars, signal) {
+  const prefix = `HTTP ${res.status}`;
+  try {
+    let rawText = "";
+    if (!res.body || typeof res.body.getReader !== "function") {
+      const ab = await raceAbort(res.arrayBuffer(), signal);
+      rawText = UTF8_DECODER.decode(new Uint8Array(ab, 0, Math.min(ab.byteLength, maxErrorBytes)));
+    } else {
+      const reader = res.body.getReader();
+      const chunks = [];
+      let total = 0;
+      try {
+        while (total < maxErrorBytes) {
+          const { done, value } = await raceAbort(reader.read(), signal);
+          if (done || !value)
+            break;
+          const take = Math.min(value.byteLength, maxErrorBytes - total);
+          if (take > 0) {
+            chunks.push(value.subarray(0, take));
+            total += take;
+          }
+          if (total >= maxErrorBytes) {
+            await reader.cancel().catch(() => void 0);
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      const merged = new Uint8Array(total);
+      let off = 0;
+      for (const c of chunks) {
+        merged.set(c, off);
+        off += c.byteLength;
+      }
+      rawText = UTF8_DECODER.decode(merged);
+    }
+    const redacted = redactSecrets(rawText).replace(/\s+/g, " ").trim();
+    if (!redacted)
+      return prefix;
+    return `${prefix}: ${redacted}`.slice(0, maxMessageChars);
+  } catch {
+    return prefix;
+  }
+}
 
 // node_modules/.pnpm/@voice-mode+core@file+vendor+voice-mode-core-0.1.0.tgz/node_modules/@voice-mode/core/dist/llm-router.js
+var LlmRouterError = class extends Error {
+  code;
+  status;
+  constructor(code, message, status) {
+    super(message);
+    this.name = "LlmRouterError";
+    this.code = code;
+    this.status = status;
+  }
+};
 var p = (id, label, protocol, defaultBaseUrl, defaultModel, requiresKey) => ({ id, label, protocol, defaultBaseUrl, defaultModel, requiresKey });
 var LLM_PRESETS = {
   deepseek: p("deepseek", "DeepSeek", "openai-compat", "https://api.deepseek.com/v1", "deepseek-chat", true),
@@ -1080,6 +1213,35 @@ var LLM_PRESETS = {
 };
 var MAX_ERROR_BYTES = 8 * 1024;
 var MAX_FALLBACK_CONTENT_LENGTH = 1024 * 1024;
+function isLoopbackHost(hostname) {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (host === "localhost" || host === "::1")
+    return true;
+  const m = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  return Boolean(m && Number(m[1]) <= 255 && Number(m[2]) <= 255 && Number(m[3]) <= 255);
+}
+function parseHttpUrl(rawUrl, code, label) {
+  const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : "";
+  if (!trimmed)
+    throw new LlmRouterError(code, `${label} is required`);
+  let url;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    throw new LlmRouterError(code, `${label} is not a valid URL`);
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:")
+    throw new LlmRouterError(code, `${label} must use http or https`);
+  if (url.username || url.password)
+    throw new LlmRouterError(code, `${label} must not include embedded credentials`);
+  return url;
+}
+function validateEndpointUrl(rawUrl) {
+  const url = parseHttpUrl(rawUrl, "bad_url", "baseUrl");
+  if (url.protocol === "http:" && !isLoopbackHost(url.hostname))
+    throw new LlmRouterError("bad_url", "plaintext http is only permitted for loopback hosts");
+  return url;
+}
 var CORRECTION_PREAMBLE_RE = /^(?:以下是|这是|已|文本)?(?:修正|纠正|更正|纠错)|^(?:here(?:'s| is) (?:the |an |a )?|i have |text after )?(?:corrected|correction)\b/i;
 var CORRECTION_FILLER_WORDS = "\u5F53\u7136\u53EF\u4EE5|\u5F53\u7136|\u597D\u5427|\u597D\u7684?|\u884C\u5427|\u884C|\u662F\u7684|\u55EF|\u6536\u5230|\u660E\u767D\u4E86|\u77E5\u9053\u4E86|Thank you|Of course|Got it|OK|Okay|Sure|Certainly|Alright|Understood|Hello|Hi|Yes|Thanks";
 var CORRECTION_FILLER_PREFIX_RE = new RegExp(`^(?:(?:${CORRECTION_FILLER_WORDS})(?:\\s*[,\uFF0C\u3001:\uFF1A.\u3002!\uFF01?\uFF1F)\uFF09]|\\s))+`, "i");
@@ -1136,7 +1298,19 @@ function applyCorrectionGuards(original, candidate) {
 var MAX_AUDIO_BYTES = 16 * 1024 * 1024;
 var MAX_MIMO_JSON_BYTES = 24 * 1024 * 1024;
 var MAX_TTS_ERROR_BYTES = 8 * 1024;
-var UTF8_DECODER = new TextDecoder("utf-8");
+var UTF8_DECODER2 = new TextDecoder("utf-8");
+var TtsProviderError = class extends Error {
+  code;
+  status;
+  constructor(code, message, status) {
+    super(redactSecrets(message));
+    this.name = "TtsProviderError";
+    this.code = code;
+    if (status !== void 0) {
+      this.status = status;
+    }
+  }
+};
 function sniffAudioMime(bytes, contentTypeHeader) {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0)
     return null;
@@ -1169,7 +1343,7 @@ function sniffAudioMime(bytes, contentTypeHeader) {
   const mediaType = (contentTypeHeader.split(";")[0] ?? "").trim().toLowerCase();
   if (!/^audio\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(mediaType))
     return null;
-  const prefix = UTF8_DECODER.decode(bytes.subarray(0, 64)).trimStart();
+  const prefix = UTF8_DECODER2.decode(bytes.subarray(0, 64)).trimStart();
   if (prefix.startsWith("<") || prefix.startsWith("{") || prefix.startsWith("[")) {
     return null;
   }
@@ -1185,9 +1359,845 @@ var B64_TABLE = (() => {
   table[95] = 63;
   return table;
 })();
+function lookupB64(code) {
+  if (code < 0 || code >= 128)
+    return -1;
+  return B64_TABLE[code];
+}
+function decodeBase64Strict(raw) {
+  if (typeof raw !== "string") {
+    throw new TtsProviderError("bad_audio_payload", "Base64 audio payload must be a string");
+  }
+  const clean = /[ \t\r\n]/.test(raw) ? raw.replace(/[ \t\r\n]+/g, "") : raw;
+  if (clean.length === 0) {
+    throw new TtsProviderError("bad_audio_payload", "Base64 audio payload is empty");
+  }
+  let padCount = 0;
+  while (padCount < clean.length && clean.charCodeAt(clean.length - 1 - padCount) === 61) {
+    padCount += 1;
+  }
+  if (padCount > 2 || padCount > 0 && clean.length % 4 !== 0) {
+    throw new TtsProviderError("bad_audio_payload", "Invalid base64 padding in audio payload");
+  }
+  const dataLen = clean.length - padCount;
+  if (dataLen === 0 || dataLen % 4 === 1) {
+    throw new TtsProviderError("bad_audio_payload", "Invalid base64 length in audio payload");
+  }
+  const fullQuads = Math.floor(dataLen / 4);
+  const rem = dataLen % 4;
+  const outLen = fullQuads * 3 + (rem === 2 ? 1 : rem === 3 ? 2 : 0);
+  if (outLen === 0) {
+    throw new TtsProviderError("bad_audio_payload", "Decoded audio payload is empty");
+  }
+  const out = new Uint8Array(outLen);
+  let inPos = 0;
+  let outPos = 0;
+  for (let q = 0; q < fullQuads; q += 1) {
+    const b0 = lookupB64(clean.charCodeAt(inPos));
+    const b1 = lookupB64(clean.charCodeAt(inPos + 1));
+    const b2 = lookupB64(clean.charCodeAt(inPos + 2));
+    const b3 = lookupB64(clean.charCodeAt(inPos + 3));
+    if ((b0 | b1 | b2 | b3) < 0) {
+      throw new TtsProviderError("bad_audio_payload", "Corrupt base64 character in audio payload");
+    }
+    out[outPos] = b0 << 2 | b1 >> 4;
+    out[outPos + 1] = (b1 & 15) << 4 | b2 >> 2;
+    out[outPos + 2] = (b2 & 3) << 6 | b3;
+    inPos += 4;
+    outPos += 3;
+  }
+  if (rem === 2) {
+    const b0 = lookupB64(clean.charCodeAt(inPos));
+    const b1 = lookupB64(clean.charCodeAt(inPos + 1));
+    if ((b0 | b1) < 0) {
+      throw new TtsProviderError("bad_audio_payload", "Corrupt base64 character in audio payload");
+    }
+    out[outPos] = b0 << 2 | b1 >> 4;
+  } else if (rem === 3) {
+    const b0 = lookupB64(clean.charCodeAt(inPos));
+    const b1 = lookupB64(clean.charCodeAt(inPos + 1));
+    const b2 = lookupB64(clean.charCodeAt(inPos + 2));
+    if ((b0 | b1 | b2) < 0) {
+      throw new TtsProviderError("bad_audio_payload", "Corrupt base64 character in audio payload");
+    }
+    out[outPos] = b0 << 2 | b1 >> 4;
+    out[outPos + 1] = (b1 & 15) << 4 | b2 >> 2;
+  }
+  return out;
+}
+function buildValidatedEndpoint(rawBaseUrl, suffix) {
+  let url;
+  try {
+    url = validateEndpointUrl(rawBaseUrl);
+  } catch (err) {
+    throw new TtsProviderError("bad_url", err instanceof Error ? err.message : String(err));
+  }
+  const noSlash = url.pathname.replace(/\/+$/, "");
+  const basePath = noSlash.endsWith(suffix) ? noSlash.slice(0, -suffix.length) : noSlash;
+  url.pathname = `${basePath}${suffix}`;
+  return {
+    baseUrl: `${url.origin}${basePath}`,
+    url: url.toString()
+  };
+}
+function resolveSpeechEndpointUrl(baseUrl) {
+  return buildValidatedEndpoint(baseUrl, "/audio/speech").url;
+}
+
+// src/asr-replacements.ts
+var AsrReplacementSchema = z.object({
+  from: z.array(z.string()).description('Spellings the recognizer produces, e.g. ["sakeena"]; case-insensitive, whitespace between Latin and CJK text ignored.'),
+  to: z.string().description('The spelling you want, e.g. "Sakina".')
+});
+function createAsrReplacer2(rules, onHit) {
+  return createAsrReplacer(rules, onHit);
+}
+
+// src/engine-kind.ts
+var ENGINE_SPECS = [
+  { kind: "vits", coreKind: "vits-wasm", enabled: true },
+  { kind: "kokoro", coreKind: "kokoro-daemon", enabled: true },
+  { kind: "edge", coreKind: null, enabled: true, cloud: true, thirdParty: false, bilingualSample: false },
+  { kind: "openai", coreKind: "openai-compat", enabled: true },
+  { kind: "mimo", coreKind: "mimo", enabled: true },
+  // 预留：DeepSeek 官方云端 TTS（计划接入）。分类先登记，enabled 翻 true 前不影响任何清单。
+  { kind: "deepseek", coreKind: null, enabled: false, cloud: true, thirdParty: false, bilingualSample: true }
+];
+var ACTIVE_SPECS = ENGINE_SPECS.filter((s) => s.enabled);
+var TTS_ENGINE_KINDS2 = ACTIVE_SPECS.map((s) => s.kind);
+var CLOUD_ENGINE_KINDS = ACTIVE_SPECS.filter(isCloudSpec).map((s) => s.kind);
+var LOCAL_ENGINE_KINDS = ACTIVE_SPECS.filter(isLocalSpec).map((s) => s.kind);
+var RESERVED_TTS_ENGINE_KINDS = ENGINE_SPECS.filter((s) => !s.enabled).map(
+  (s) => s.kind
+);
+function specOf(value) {
+  return typeof value === "string" ? ENGINE_SPECS.find((s) => s.kind === value) : void 0;
+}
+function isCloudSpec(s) {
+  return s.coreKind !== null ? isCloudTtsEngine(s.coreKind) : s.cloud === true;
+}
+function isLocalSpec(s) {
+  if (s.coreKind !== null) return isLocalTtsEngine(s.coreKind);
+  return s.cloud === false;
+}
+function isBilingualSpec(s) {
+  if (s.coreKind !== null) return usesBilingualSample(s.coreKind);
+  return s.bilingualSample === true;
+}
+function asTtsEngineKind2(value) {
+  return typeof value === "string" && ACTIVE_SPECS.some((s) => s.kind === value) ? value : "vits";
+}
+function isLocalEngine(value) {
+  const s = specOf(value);
+  return s ? isLocalSpec(s) : false;
+}
+function usesBilingualSample2(value) {
+  const s = specOf(value);
+  return s ? isBilingualSpec(s) : false;
+}
+
+// src/strings.ts
+var en = {
+  stateVoiceMode: "Voice Mode",
+  ttsNoticeFail: "Read-aloud connection failed: retrying\u2026",
+  ttsSkipNotice: "One sentence failed to read and was skipped (resend the message to retry)",
+  ttsUnavailableNotice: "Read-aloud keeps failing: cloud TTS is unavailable. Try again later, or switch the read-aloud engine to local VITS / Kokoro in settings",
+  replayLastLabel: "Replay last sentence",
+  replayTurnLabel: "Replay last reply",
+  versionMismatchNotice: "UI and host builds differ (UI {client} / host {host}): host-side fixes only apply after restarting dsh. Refresh the page first; if this persists, restart the host process",
+  ttsProbeFail: "Read-aloud self-check failed: the cloud endpoint may have changed, or the network is down. Switch to local/another engine in settings, then run Self-test",
+  enterFail: "Failed to enter voice mode",
+  disabled: "Voice mode disabled (plugin enabled=false)",
+  sendFailKept: "Send failed; text kept in draft",
+  micDenied: "Microphone denied: allow mic access for this site",
+  micBusy: "Microphone is in use by another program \u2014 close it and retry",
+  micUnavailable: "Microphone unavailable",
+  recognizing: "Recognizing\u2026",
+  // UX-I1 联动态：纠错在途 / 纠错放弃回退 / 附和词忽略 / 语音按钮态文案。
+  correctFixing: "Correcting\u2026",
+  correctAbandoned: "Original text kept in draft",
+  backchannelDropped: "Backchannel ignored, not sent",
+  buttonLoading: "Loading\u2026",
+  buttonListening: "Listening",
+  holdToTalk: "Hold to talk",
+  releaseToSend: "Release to send",
+  entering: "Entering\u2026",
+  voiceBtn: "Voice",
+  ariaActive: "Voice mode active",
+  ariaEnter: "Enter voice mode",
+  ariaPendingCancelHint: "activate again to cancel",
+  titleHold: "Hold-to-talk mode \xB7 hold mic or Ctrl to speak, release to send; Esc cancels, double-Esc exits",
+  titleHoldMac: "Hold-to-talk mode \xB7 hold mic or \u2303 Control to speak, release to send; Esc cancels, double-Esc exits",
+  titleToggle: "Continuous listening \xB7 hold and release Ctrl while speaking to send now; Esc stops playback, click or double-Esc exits",
+  titleToggleMac: "Continuous listening \xB7 hold and release \u2303 Control while speaking to send now; Esc stops playback, click or double-Esc exits",
+  titleOnce: "One-shot mode \xB7 speak once to auto-send, exits after the reply finishes reading; click or double-Esc to exit",
+  titleEnter: "Enter voice mode",
+  titleEnterHold: "Hold to talk: press and hold the mic directly to speak (release to send), or use the shortcut to enter",
+  titleShortcutSuffix: " (shortcut: {keys})",
+  titleShortcutComposerSuffix: " (shortcut: {keys}; in composer: {composerKeys})",
+  loadingModel: "Loading model\u2026",
+  listening: "Listening\u2026",
+  thinking: "Thinking\u2026",
+  barHold: "Hold to talk \xB7 hold the mic button or Ctrl to speak, release to send (Esc cancels)",
+  barHoldMac: "Hold to talk \xB7 hold the mic button or \u2303 Control to speak, release to send (Esc cancels)",
+  barHolding: "Recording \u2014 release to send (slide up or press Esc to cancel)",
+  barOnce: "One-shot \xB7 speak your request; sends on pause and exits after reading",
+  barListening: "Voice mode \xB7 listening\u2026",
+  wakeWord: "Wake word",
+  sayWake: 'Say "{wake}" to start',
+  reading: "Reading aloud\u2026",
+  readingManual: "Reading aloud \xB7 hold mic or Ctrl to interrupt",
+  readingManualMac: "Reading aloud \xB7 hold mic or \u2303 Control to interrupt",
+  recognitionFail: "Recognition failed, try again",
+  holdTrimmedNotice: "Hold-to-talk exceeded about 48 s: only the last part was recognised (earlier audio was dropped)",
+  utteranceTooLong: "That utterance was too long (over the per-utterance limit, about a minute): skipped \u2014 please speak it again in shorter parts",
+  interruptedNotice: "Playback interrupted \u2014 go ahead",
+  senseDegradedNotice: "Final-pass model failed to load; temporarily using the backup recogniser (accuracy may drop slightly)",
+  partialFail: "Live captions temporarily unavailable (recognition channel error, retrying)",
+  detectFail: "Break-in detection temporarily unavailable (detect channel error, retrying)",
+  sseReconnect: "State sync disconnected, reconnecting\u2026",
+  diagCopy: "Copy diagnostics",
+  diagCopied: "Diagnostics copied",
+  diagCopyFailed: "Copy failed (clipboard rejected by browser)",
+  sessionExpired: "Voice session expired, reconnecting\u2026",
+  sessionExpiredFail: "Voice session reconnect failed; please re-enter voice mode",
+  modelDownloadFail: "Model download failed ({file}): check network and re-enter voice mode",
+  startFail: "Voice mode failed to start: {err}",
+  holdDots: "Hold to talk\u2026",
+  exit: "Exit",
+  micMoreMenu: "Voice quick settings",
+  configUnavailableNote: " (settings document not ready; retrying \u2014 the panel will appear when it is).",
+  previewNameFirst: "Enter a voice ShortName first",
+  previewDisabled: "Voice mode disabled (plugin enabled=false); preview unavailable",
+  // 批 G 任务 6：本地 TTS 引擎未下载模型时禁用试听按钮 + 提示。
+  previewModelMissing: "Download the local model first (see the engine status above)",
+  previewModelLoading: "Local model is downloading \u2014 please wait",
+  previewPlayFail: "Preview failed: cannot play this voice",
+  previewAutoplay: "Autoplay blocked \u2014 click preview again",
+  previewCheck: "Preview failed: check network or ShortName",
+  previewRateLimited: "Preview too frequent \u2014 wait a few seconds (20/min limit)",
+  previewTimeout: "Synthesis timed out: model still loading, retry in a few seconds",
+  previewBtnTitle: "Preview voice (current rate)",
+  synthesizing: "Synthesizing\u2026",
+  preview: "Preview",
+  // E1 online presets.
+  openaiPresetLabel: "Online preset",
+  descOpenaiPreset: "Pick a preset to auto-fill base URL and model (usually just enter the API key); choose Custom to enter your own URL/model, or Follow config file to use profile openaiTts values. Click Test read-aloud to test inline",
+  presetCustom: "Follow the config file",
+  presetCustomCustom: "Custom (fill below)",
+  presetCustomHint: "With this selected, configure any OpenAI-compatible service in the Endpoint / Model / API key fields below",
+  openaiAdvancedShow: "Custom endpoint / fallback API key",
+  openaiAdvancedHide: "Hide advanced overrides",
+  voiceServerDefaultOption: "Server default voice",
+  presetCosy: "SiliconFlow \xB7 CosyVoice2",
+  presetFish: "SiliconFlow \xB7 Fish Speech 1.5",
+  presetCosyNote: "About $7.15 per million UTF-8 bytes, ~150ms; text goes to api.siliconflow.cn",
+  presetFishNote: "About $15 per million UTF-8 bytes (billed per UTF-8 byte); text goes to api.siliconflow.cn",
+  presetOpenrouter: "OpenRouter \xB7 OpenAI TTS",
+  presetOpenrouterNote: "Billed through the selected model; text goes to openrouter.ai; OpenAI terms require disclosing that the voice is AI-generated",
+  presetOpenaiOfficial: "OpenAI official \xB7 gpt-4o-mini-tts",
+  presetOpenaiOfficialNote: "Billed at OpenAI list prices; text goes to api.openai.com; OpenAI terms require disclosing that the voice is AI-generated",
+  presetGroq: "Groq \xB7 PlayAI TTS",
+  presetGroqNote: "Billed at Groq prices; text goes to api.groq.com; English voices such as Fritz-PlayAI",
+  presetSelfKokoro: "Self-hosted \xB7 Kokoro-FastAPI",
+  presetSelfKokoroNote: "Local server (default 127.0.0.1:8880); no per-call fee; text stays on your network. You must deploy it first",
+  presetSelfVllm: "Self-hosted \xB7 vLLM-Omni",
+  presetSelfVllmNote: "Local server (default 127.0.0.1:8000); no per-call fee; text stays on your network. You must deploy it first",
+  presetKeyNote: "After picking one, fill the API Key field below (the profile openaiTts.apiKey/apiKeys still work). The key stays on the host and is never sent back to the browser",
+  presetKeySaved: "Saved (panel)",
+  presetKeyFromConfig: "Configured (profile)",
+  presetKeyMissing: "No key",
+  presetDataMissing: "Preset data not loaded (host /presets unavailable): restart the host or reload the page",
+  presetReload: "Reload presets",
+  // 2026-11-19: online TTS is configurable from the settings card (URL/model/key), no profile YAML edit needed.
+  openaiBaseUrlLabel: "Endpoint (base URL)",
+  descOpenaiBaseUrl: "OpenAI-compatible endpoint, usually ending in /v1 (the plugin appends /audio/speech). Empty = use the preset or the profile openaiTts.baseUrl",
+  openaiModelLabel: "Model",
+  descOpenaiModel: "TTS model on that endpoint, e.g. gpt-4o-mini-tts or FunAudioLLM/CosyVoice2-0.5B. Empty = use the preset or the profile",
+  openaiApiKeyLabel: "API key",
+  descOpenaiApiKey: "The key stays on the host (0600 settings file); it is never sent back to the browser and never logged. Empty = use the profile openaiTts.apiKeys[preset]/apiKey; a value here overrides it",
+  openaiApiKeysLabel: "Per-preset keys (follow the preset)",
+  descOpenaiApiKeys: "One key per online preset: whichever preset is selected uses its own key. Empty entries fall back to the global key above, then the profile. Host-side only",
+  mimoApiKeyLabel: "MiMo API key",
+  descMimoApiKey: "Xiaomi MiMo key (sent as the api-key header, not Bearer). Host-side only; empty = use the profile mimoTts.apiKey",
+  secretSaved: "Saved",
+  secretFromConfig: "Configured (config file)",
+  secretSaveFailed: "Save failed: the host did not accept it (check for policy restrictions)",
+  secretKeep: "Saved (leave empty to keep)",
+  secretClear: "Clear",
+  secretClearing: "Clearing\u2026",
+  secretHintBrowser: "Typed values go straight to the local host and are stored with 0600; never written to chat or logs",
+  secretPlaceholderEmpty: "Paste the key (after saving only Saved is shown)",
+  secretCleared: "Cleared",
+  secretClearedConfigRemains: "Removed the key from settings; the config file (openaiTts/mimoTts) still has one and will keep using it",
+  // P1-4 dictation-only preset.
+  // P1-3 correction wordlist.
+  replTitle: "Correction wordlist",
+  replFromPh: "Misheard spellings, comma-separated",
+  replToPh: "Wanted spelling",
+  replAdd: "Add",
+  replDelete: "Del",
+  replEmpty: "No rules yet",
+  replHits: "hits",
+  replExport: "Export",
+  replImport: "Import",
+  replInvalid: "Invalid rule: non-empty from and to, comma-separate multiple spellings",
+  replBadFile: "File is not a valid wordlist JSON (array [{from[], to}], max 200 rules)",
+  replUnreadable: "The stored wordlist is unreadable or over the limit; editing is disabled to avoid overwriting it. Export a backup first, then import a new wordlist",
+  replSaveFail: "Save failed (nothing was written); rules unchanged. Check whether the plugin is disabled or the settings store is read-only",
+  replTooLarge: "Wordlist is too large (over ~12KB): reduce the number of rules or shorten the spellings",
+  // P1-1 self-test: separate synthesis / playback verdicts.
+  selftestTitle: "Test read-aloud",
+  selftestHint: "Synthesize and play once: it speaks on success, and points to the engine, key or network on failure",
+  selftestRun: "Test read-aloud",
+  selftestRunning: "Testing\u2026",
+  selftestSynth: "Synthesis",
+  selftestPlay: "Playback",
+  selftestOk: "OK",
+  selftestFail: "Failed",
+  selftestCheck: "Self-test failed: check network, engine status, or voice name",
+  selftestTimeout: "Synthesis timed out: model still loading, retry self-test in a few seconds",
+  selftestAutoplay: "Browser blocked autoplay \u2014 run self-test again",
+  selftestRateLimited: "Preview requests are rate limited (20/min shared with Preview): wait a few seconds and run self-test again",
+  selftestDisabled: "Voice mode is disabled (plugin enabled=false), so the self-test cannot run",
+  switchToLocalTts: "Switch to local Kokoro (first use downloads ~109MB, then works offline)",
+  custom: "Custom",
+  voicePrev: "Previous voice",
+  voiceNext: "Next voice",
+  descVoice: "Edge cloud voices (auto-loads all Microsoft voices; common Chinese voices pinned on top; \u25C0\u25B6 or dropdown; custom ShortName allowed)",
+  descVoiceLocal: "Local voice (vits, all 5 speakers listed; dropdown or \u25C0\u25B6; no custom needed)",
+  descTtsEngine: "Local VITS (Chinese only) / Local Kokoro (Chinese + English) / Edge cloud (most natural, text sent to Microsoft) / OpenAI-compatible server (self-hosted or hosted, text sent to the configured URL) / Xiaomi MiMo (TTS series free for a limited time, text sent to Xiaomi)",
+  engineVits: "Local VITS",
+  engineKokoro: "Local Kokoro",
+  engineEdge: "Edge cloud",
+  engineOpenai: "OpenAI-compatible",
+  engineMimo: "Xiaomi MiMo",
+  descVoiceOpenai: "Pick the online preset above first, then pick a voice from that service list below; for a custom endpoint, empty means the server default voice. A typed value overrides the list",
+  descVoiceMimo: "MiMo preset voice id (empty = mimoTts.voice from the config, default mimo_default). Presets: mimo_default, Mia, Chloe, Milo, Dean, plus four Chinese-named voices (Bingtang/Moli/Suda/Baihua) \u2014 enter them by their native Chinese names as listed on the MiMo docs",
+  engineRemoteDown: "server unavailable",
+  errMimoKeyMissing: "MiMo API key is not configured: enter it in this settings card or set mimoTts.apiKey in the profile",
+  engineUnavailableShort: "Unavailable",
+  errOpenaiConfigMissing: "Endpoint is not configured yet: pick a provider under Online preset (usually only the key is needed), or choose Custom and fill the endpoint and model",
+  engineMissingKey: "API key missing",
+  rowInfo: "Details",
+  voiceDefaultOption: "Default ({name})",
+  voiceCurrentOption: "Current ({name})",
+  segInput: "Voice input",
+  segReadAloud: "Read aloud",
+  segDisplay: "Display & interaction",
+  segAdvanced: "Advanced",
+  segListLabel: "Settings sections",
+  segTuning: "Tuning & troubleshooting",
+  segReplacements: "Corrections",
+  errApiKeyMissingHint: "Read-aloud requires an API key: fill the key above and click Test read-aloud, or switch to a local engine",
+  ttsKeyMissingNotice: "Online read-aloud has no API key: recognition and captions work, but speech will fail. Fill the key under Settings \u2192 Voice mode, or switch to Edge / local VITS / Kokoro",
+  ttsProbeAuthFail: "The service rejected read-aloud (usually a missing or invalid API key): fill or update the key under Settings \u2192 Voice mode, or switch to a local engine",
+  previewAuth: "The server rejected authentication: API key missing or invalid",
+  errRemoteTts: "The TTS server is unreachable, failing or too slow; the local fallback reads aloud meanwhile if one is configured",
+  descVoiceKokoro: "Kokoro zh-en voices (103; \u25C0\u25B6 to cycle; 48-51 named Chinese, others numbered with measured gender; mixed zh-en supported)",
+  descRate: "Speech rate (0.5 slow \u2013 2.0 fast, 1.1 default; more compact replies)",
+  descInterrupt: "Interrupt sensitivity (0 high \u22480.3 s confirm / 1 medium \u22480.2 s / 2 low \u22480.1 s, most responsive); lower = higher barrier = harder to interrupt",
+  descBargeIn: "Barge-in mode (detect: auto-probe native echo cancellation and switch playback to hold-to-interrupt when inactive \u2014 default; auto: force interrupt by speaking \u2014 headphones/quiet; manual: recommended for speakers \u2014 speak directly or say the wake word when idle, and hold mic/Ctrl to interrupt while the agent is playing so speaker echo never self-interrupts)",
+  bargeInDetect: "Auto-detect",
+  bargeInAuto: "Auto",
+  bargeInManual: "Manual",
+  descEchoGate: "Echo gate threshold (dB, default 6): auto barge-in requires the residual to exceed the echo floor by this value. With the native browser AEC active, this gate is idle; it kicks in as a fallback in Safari or environments without native AEC (e.g. some headphones). Raise (8-10) if speaker echo still interrupts, lower (3-4) if hard to interrupt",
+  descShortcut: "Shortcut to enter/exit voice mode (e.g. Ctrl+Shift+V; empty disables it, mic button only; avoid browser-reserved combos like Ctrl+W/N/T)",
+  vadDetected: "VAD speech",
+  aecOff: "Native AEC off",
+  aecOffHint: "Native echo cancellation is not active (speaker echo may self-interrupt); use headphones or Manual barge-in",
+  // 批 7O（ADR-0006）：detect 模式第一级探测降级提示（英文）。
+  bargeInDetectFallback: "Native echo cancellation is off: speak directly when idle, hold to interrupt playback",
+  // R1 收尾（fix-client 直连 tk() 调用）：连续 3 次回声拒断的解释出口 + 快捷键非法停用提示。
+  echoRejectHint: "Strong echo detected \u2014 barge-in is limited by echo protection. Use headphones or switch to manual barge-in",
+  shortcutInvalid: "Invalid shortcut, disabled. Fix it in settings (e.g. Ctrl+Shift+V); leave empty to use the mic button only",
+  descComposerShortcut: "Shortcut to toggle voice mode while the composer has focus (default Alt/Option+Enter)",
+  composerShortcutLabel: "Enter / exit voice mode (in composer)",
+  shortcutRecord: "Record",
+  shortcutRecording: "Press a key combo\u2026",
+  shortcutCancel: "Cancel",
+  shortcutNeedModifier: "At least one modifier is required",
+  shortcutUnsupportedKey: "Only letters, digits, Enter, Space and Tab are supported",
+  shortcutPlaceholder: "Click Record, then press a combo",
+  shortcutReset: "Reset shortcuts",
+  shortcutNote: "Alt/Option+Enter toggles inside the composer; Cmd / Ctrl / Alt / Shift combos are supported; leaving it empty means mic button only. While recording, Backspace clears and Esc cancels; avoid browser-reserved combos (Cmd+W / T / N / L). Changes apply immediately.",
+  secShortcut: "Shortcut",
+  elapsedHint: "Current voice session duration",
+  botLevelsHint: "AI playback level (blue bar = TTS playback, green bar = microphone)",
+  interruptConfirm: "interrupt confirm",
+  sev0: "0 high",
+  sev1: "1 medium",
+  sev2: "2 low",
+  // 数值单位（设置卡片「当前生效值」用：中文汉字单位、英文国际缩写，避免「1500 ms」直出）
+  unitMs: "ms",
+  unitMin: "min",
+  unitDb: "dB",
+  descSilence: "Silence pause before a sentence is committed (default 1500 ms; at least 250 ms of speech required, guards against noise triggers)",
+  descIdle: "Auto-exit voice mode after idle minutes (default 5; a 30-second countdown warning appears before exit)",
+  descModelHost: "ASR model download source (official source / mirror, or any custom URL)",
+  descAutoSend: "Auto-send once quiet (consecutive segments join into one message; off = draft only; holding Ctrl while speaking sends immediately; in hold mode, releasing sends)",
+  // 批 7N 重做 5/5：clarify that toggling takes effect on next session entry (not the current one).
+  descAutoResume: "Auto-resume voice mode when switching back to the last voice session (default off; takes effect on next session entry \u2014 auto-enters voice mode and restores the last session; when disabled, you must press Ctrl+Shift+V to re-enter)",
+  descSpokenFormat: "Inject spoken-format prompt into voice replies (colloquial, short sentences, no Markdown; default on, live)",
+  descSenseVoice: "Recognition mode: on = accurate mode (SenseVoice finalization with punctuation + ITN; long utterances may take seconds on CPU); off = fast mode (streaming result finalized directly, skips the 228 MB re-transcription model, slightly less accurate)",
+  recognizingSec: "Recognizing\u2026 {sec}s",
+  descToolBeep: "Tool-call beep (default off): beep when the agent is thinking/calling tools; keep off if it annoys you",
+  descSenseITN: "SenseVoice number/date/format normalization (default on; turn off to keep raw spoken form)",
+  descCaptionFontSize: "Caption font size (Small 12 / Standard 14 / Large 18 / X-Large 24 px; default Small matches current behavior)",
+  descCaptionMaxWidth: "Caption width (50vw / 70vw / 90vw; default 70vw; capped at 30vh height so multi-line 24px never overlaps the input box)",
+  captionSizeS: "S",
+  captionSizeM: "M",
+  captionSizeL: "L",
+  captionSizeXL: "XL",
+  captionWidth50: "Narrow",
+  captionWidth70: "Medium",
+  captionWidth90: "Wide",
+  skipReading: "Skip this sentence",
+  captionHistoryOpen: "History ({count})",
+  captionHistoryHide: "Collapse",
+  captionDismiss: "Close captions",
+  tabSwitchFlushedNotice: "Speech before tab switch was finalized into draft",
+  sessionSwitchFlushedNotice: "Speech from previous session saved; restores to draft on return",
+  ttsRetryingNotice: "Retrying read-aloud ({attempt}/{max})\u2026",
+  tabPreemptedNotice: "Voice mode was taken over by another tab",
+  firstUseToggle: "Speak directly \u2014 pauses commit and send; speak or hold the mic to interrupt replies",
+  firstUseHold: "Hold the mic button or Ctrl to speak, release to send; press Esc or slide up to cancel",
+  firstUseHoldMac: "Hold the mic button or \u2303 Control (Ctrl, not \u2318 Command) to speak, release to send; Esc cancels",
+  firstUseOnce: "Speak one request \u2014 it sends after a pause and exits once the reply finishes reading",
+  firstUseWake: 'Say the wake word "{wake}" to start speaking (or say it together with your request)',
+  modeInlineToggle: "Speak directly after entering \u2014 pauses auto-send; hold and release Ctrl while speaking to send now",
+  modeInlineToggleMac: "Speak directly after entering \u2014 pauses auto-send; hold and release \u2303 Control while speaking to send now",
+  modeInlineHold: "Hold the mic directly from idle, or enter voice mode and hold Ctrl to speak, release to send, Esc to cancel",
+  modeInlineHoldMac: "Hold the mic directly from idle, or enter voice mode and hold \u2303 Control (not \u2318 Command) to speak, release to send, Esc to cancel",
+  modeInlineOnce: "Speak one request to auto-send; exits voice mode automatically once the reply finishes reading",
+  bargeInInlineDetect: "Probes native echo cancellation: speak to interrupt when active; switches to hold-to-interrupt on open speakers",
+  bargeInInlineAuto: "Speak directly to interrupt playback (recommended with headphones or in quiet rooms)",
+  bargeInInlineManual: "Best for speakers: speak normally when idle; hold mic or Ctrl during playback to interrupt without echo false triggers",
+  bargeInInlineManualMac: "Best for speakers: speak normally when idle; hold mic or \u2303 Control during playback to interrupt without echo false triggers",
+  shortcutBuiltInNote: "Built-in keys: hold Ctrl to speak in Hold-to-talk (release sends); hold and release Ctrl in Continuous mode to send now; Esc stops playback/cancels, double-Esc exits.",
+  shortcutBuiltInNoteMac: "Built-in keys (Mac): hold \u2303 Control (not \u2318 Command) to speak in Hold-to-talk; hold and release \u2303 Control in Continuous mode to send now; Esc stops/cancels, double-Esc exits.",
+  descBackchannelYield: 'When the user says a short answer like "mm-hmm/right" while the agent is reading aloud, yield automatically (skip the current TTS sentence + drop frames for 1.5s; if the user really wants to speak, the existing hardBreak takes over; off = no yielding, behavior matches before this change). Only triggers in hold-to-talk mode: in continuous-listening mode speech is not recognized during playback (speaking is treated as an interrupt)',
+  // Issue #15 batch 1 / ADR-0012: barge-in speech salvage.
+  descBargeInSalvage: "When you speak to interrupt while the agent is reading aloud, keep what you said from speech onset to break confirmation and merge it into recognition (fixes swallowed break-in speech; off = discard pre-break audio; recommended off only on speakers without echo cancellation)",
+  descAsrReplacements: 'User correction wordlist (JSON array [{from:["misheard"],to:"wanted"}], rewritten after transcription; add/remove and import/export in the settings card. The number after each rule is its hit count since the last apply)',
+  descLlmCorrect: "Before sending, run one LLM pass over the whole transcribed text (typos/homophones/punctuation only, meaning preserved; requires a default model configured in the host \u2014 otherwise the original text is sent as-is). On = one extra correction round trip per message: usually under 1 second, at most ~10 seconds; at most 10 times per minute \u2014 when voice mode is off or the limit is hit, the original text is sent. Failed or abnormal output also falls back to the original text",
+  descYieldMs: "How long (ms) to drop frames after a yield trigger (500-3000, default 1500; within the window the existing hardBreak takes over if the user really wants to speak; auto-resume after the window expires). Hold-to-talk mode only, during playback",
+  descMode: "Interaction mode (toggle: continuous listen + auto-send / hold: press to talk / once: one utterance, then exit after the reply is read aloud)",
+  modeToggle: "Continuous listening",
+  modeHold: "Hold to talk",
+  modeOnce: "One-shot",
+  stopReading: "Stop reading",
+  readAloudLabel: "Read replies",
+  readAloudVoice: "Voice mode",
+  readAloudAlways: "Always",
+  readAloudOff: "Off",
+  descReadAloud: "Voice mode = read replies only in voice mode (default); Always = read every reply in the current session, typed ones included; Off = never read aloud",
+  showCaptionsLabel: "Caption overlay",
+  descShowCaptions: "Show a floating caption of the current sentence while reading aloud",
+  showStatusBarLabel: "Status bar",
+  descShowStatusBar: "Show the voice status bar above the composer (waveform, transcript, timer, notices, exit); when off, state shows only on the mic button",
+  descWakeWord: 'Wake word (default off; e.g. "Hey D"): recognition starts only after you say it, to avoid accidental triggers. You may say it together with your command ("Hey D, check the weather" \u2014 the wake word is stripped and never sent); it must be repeated after each utterance split or barge-in; inactive in hold-to-talk mode (in manual barge-in or when detect falls back to manual, the wake word still works when idle while playback requires holding mic/Ctrl to interrupt). Fault-tolerant matching (homophones / leading fillers); 3-4 characters recommended; not a dedicated KWS engine \u2014 noisy environments may delay or falsely trigger',
+  wakePlaceholder: "e.g. Hey D",
+  settingsCardDesc: "Local recognition, sentence-by-sentence read-aloud, and barge-in; four settings sections, saved automatically.",
+  settingsEffectiveNote: "When settings apply, in four tiers: \u2460 immediately \u2014 engine / voice / rate / Kokoro model precision (immediate when cached, else next download) / spoken format (applies to later replies) / read replies / status bar / caption overlay / interaction mode / auto-send / shortcuts / model mirror (next download attempt); \u2461 next recognition \u2014 finalization re-transcription (SenseVoice) / ITN; \u2462 next utterance \u2014 silence threshold (endpoint; the send wait stays a fixed 1.2s); \u2463 next time you enter voice mode \u2014 interrupt sensitivity / barge-in mode / echo gate / auto-resume / wake word / tool beep / caption font / caption width / backchannel yielding / yield window / barge-in salvage / LLM correction / idle timeout. Items that take effect next time you enter voice mode are listed at the top of this card with their current effective values.",
+  effectivePending: "{count} change(s) will apply next time you enter voice mode: {items}",
+  valueOn: "On",
+  valueOff: "Off",
+  valueQuoted: '"{value}"',
+  effectiveItem: "{label} (currently effective: {value})",
+  effectiveItemSep: ", ",
+  configUnavailable: "Configuration unavailable",
+  telUtteranceEnd: "end",
+  telEndpoint: "endpoint",
+  telSubmitted: "submit",
+  telFinalReady: "final ready",
+  telFirstTokenLabel: "1st token",
+  telFirstSentence: "1st sentence",
+  telFirstChunk: "1st chunk",
+  telFirstPlayed: "1st audio",
+  modelsTitle: "Voice models",
+  modelsDisabled: "off (enable in settings)",
+  modelStreamingAsr: "Streaming ASR",
+  modelVad: "Endpoint VAD",
+  modelSense: "Finalize",
+  modelsReady: "Ready",
+  modelsDownloading: "{file} {percent}%",
+  modelsFail: "Download failed (auto-retry in {sec}s)",
+  modelsMissing: "not downloaded",
+  modelsRetry: "Retry",
+  modelsRetrying: "Retrying\u2026",
+  modelsRetryHint: "Click to retry now after switching mirror or a failure",
+  modelsHint: "Live download state; failures auto-backoff 60s. After switching the mirror, click Retry to take effect immediately; npm run prefetch pre-downloads.",
+  modelActionFailed: "Action did not take effect: the host rejected it (retry later or check host logs)",
+  engineLoading: "loading\u2026",
+  engineReady: "ready",
+  engineError: "failed",
+  errKokoroNeedsNode: "Local Kokoro cannot run directly inside the official desktop app (Electron): install Node.js >= 18 on PATH (or set DSHVM_NODE to its path), or switch the read-aloud engine to Edge / local VITS.",
+  ttsModelsMissing: "local models missing",
+  ttsDownload: "Download",
+  ttsDelete: "Delete",
+  ttsDownloading: "Downloading\u2026",
+  ttsDeleting: "Deleting\u2026",
+  ttsDownloadHint: "Download this engine's local model; becomes ready immediately after",
+  dataFlowHint: "Data flow: ASR recognition (zipformer2+SenseVoice) is always local; TTS playback depends on engine (edge=Microsoft cloud, openai/mimo=third-party cloud, vits/kokoro=local)",
+  ttsDeleteHint: "Delete local models (frees space; auto re-downloads on next use)",
+  kokoroModelInt8: "int8 (default)",
+  kokoroModelFp32: "fp32 (better quality)",
+  descKokoroModel: "Kokoro model precision: int8 is smaller/faster (CPU server or low bandwidth; default); fp32 sounds better but ~311MB and slower (GPU or large memory). Both share the same 103 voices; switches live.",
+  secRead: "Reading & voice",
+  secInterrupt: "Interrupt & silence",
+  secInteraction: "Interaction",
+  secRecognition: "Recognition & speech",
+  secModel: "Model & mirror",
+  telTotal: "total",
+  // 字段标题（Row 标题）：settings-form 经 tr(`${name}Label`) 取值，zh/en 均为正式文案。
+  senseITNLabel: "Inverse text normalization",
+  captionFontSizeLabel: "Caption size",
+  captionMaxWidthLabel: "Caption width",
+  backchannelYieldLabel: "Short-reply yielding",
+  // Issue #15 batch 1 / ADR-0012: barge-in speech salvage (row title key).
+  bargeInSalvageLabel: "Barge-in speech salvage",
+  llmCorrectLabel: "LLM correction",
+  // Yield window (row title key).
+  yieldMsLabel: "Yield window",
+  // 批 G 任务 2：空闲预警 + 退出提示文案。
+  idleWarn30s: "Auto-exit in 30 seconds (adjustable in settings)",
+  idleTimeoutQuit: "Idle timeout \u2014 voice mode auto-exited (adjustable in settings)",
+  // 批 G 任务 1：Number 校验红框 + clamp 提示。
+  numberInvalid: "Invalid number",
+  numberClamped: "Auto-clamped to {value}",
+  // 批 H 任务 4：autoResume 关 + 切回上次语音会话时的引导提示（5s 后自动清）。
+  // 批 7N 重做 2/5：明确「自动恢复」=「自动进入语音模式 + 恢复上次会话」。
+  autoResumeHint: '"Auto-resume" = when enabled, switching back to your last voice session auto-enters voice mode and restores the session; when disabled, press Ctrl+Shift+V to re-enter',
+  // —— i18n completion (field labels / voice descriptors / error-code copy / preview categories) ——
+  ttsEngineLabel: "Read-aloud engine",
+  kokoroModelLabel: "Kokoro model precision",
+  voiceLabel: "Voice",
+  rateLabel: "Speed",
+  interruptLevelLabel: "Interrupt sensitivity",
+  bargeInModeLabel: "Interrupt mode",
+  echoGateDbLabel: "Echo gate",
+  modeLabel: "Interaction mode",
+  shortcutLabel: "Enter / exit voice mode (app-wide)",
+  wakeWordLabel: "Wake word",
+  toolBeepLabel: "Tool-call beep",
+  autoSendLabel: "Auto-send",
+  autoResumeLabel: "Auto-resume",
+  senseVoiceLabel: "Re-transcribe on finalize",
+  spokenFormatLabel: "Spoken-style prompt",
+  silenceMsLabel: "Silence pause",
+  idleTimeoutMinutesLabel: "Idle timeout",
+  modelHostLabel: "Model mirror",
+  genderFemale: "Female",
+  genderMale: "Male",
+  genderNeutral: "Neutral",
+  accentMandarin: "Mandarin",
+  accentNortheast: "Northeastern",
+  accentShaanxi: "Shaanxi",
+  accentCantonese: "Cantonese",
+  accentTaiwan: "Taiwanese Mandarin",
+  accentEnglish: "English",
+  styleDeep: "Deep",
+  styleRich: "Rich",
+  styleClear: "Clear",
+  styleMagnetic: "Magnetic",
+  voiceKokoroPopularMale: "Popular male",
+  voiceKokoroChineseFemale: "Chinese female",
+  voiceKokoroMale: "Male",
+  voiceKokoroFemale: "Female",
+  voiceKokoroGeneric: "Voice",
+  hostOfficial: "Official",
+  hostMirror: "Mirror (CN)",
+  engineBadgeCloud: "ASR local \xB7 TTS cloud",
+  engineBadgeRemote: "ASR local \xB7 TTS on your configured server",
+  engineBadgeLocal: "ASR local \xB7 TTS local",
+  errRateLimited: "Too many requests \u2014 try again shortly",
+  errUnknownSession: "Voice session expired \u2014 re-enter voice mode",
+  errForbidden: "Request denied (local access only, or origin mismatch)",
+  errBadRequest: "Invalid request",
+  errMethodNotAllowed: "Request method not allowed",
+  errEngineNotActive: "That read-aloud engine is not active",
+  errModelDownload: "Model download failed \u2014 check your network",
+  errTooManyStreams: "Too many voice connections \u2014 close other voice tabs and retry",
+  errTooLarge: "Request too large",
+  errInternal: "Server error \u2014 please retry shortly",
+  previewNetwork: "Preview failed: network unreachable (Edge cloud needs the Microsoft speech service) \u2014 check your network or proxy",
+  previewEngine: "Preview failed: engine not ready (local model downloading, init failed, or worker crashed) \u2014 retry later or check TTS status in settings",
+  previewText: "Preview failed: the engine produced empty audio (voice and language may not match) \u2014 pick another voice",
+  voiceHintChineseVoice: "Note: this is a Chinese voice. For English replies, pick an English voice (en-\u2026) from the list.",
+  voiceHintEnglishVoice: "Note: this is an English voice and reads Chinese replies poorly. For Chinese conversations, pick a Chinese voice (zh-\u2026)."
+};
+
+// src/settings-schema.ts
+var defaultModelCacheDir = () => process.platform === "win32" ? join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "dsh-voice-mode", "models") : join(homedir(), ".cache", "dsh-voice-mode", "models");
+var VOICE_SETTINGS_DEFAULTS = {
+  ttsEngine: "edge",
+  kokoroModel: "int8",
+  voice: "zh-CN-XiaoxiaoNeural",
+  rate: 1.1,
+  interruptLevel: 0,
+  silenceMs: 1500,
+  idleTimeoutMinutes: 5,
+  modelHost: "",
+  autoSend: true,
+  autoResume: false,
+  mode: "toggle",
+  readAloud: "voice",
+  showCaptions: true,
+  showStatusBar: true,
+  // 批 7O（ADR-0006）：bargeInMode 默认 'auto' → 'detect'（I10 豁免：ADR-0006 已 accepted 拍板，
+  // 老用户显式 auto 不受影响，新用户/未调过的用户开箱即对）。
+  bargeInMode: "detect",
+  echoGateDb: 6,
+  shortcut: "Ctrl+Shift+V",
+  composerShortcut: "Alt+Enter",
+  spokenFormat: true,
+  senseVoice: true,
+  wakeWord: "",
+  toolBeep: false,
+  senseITN: true,
+  // 批 3：captionFontSize 默认 0（12px），与现状 client.tsx 外层 fontSize:12 视觉零变化；
+  //   captionMaxWidth 默认 1（70vw）：视口 <686px 时窄于现状 480px；≈686px 时接近；>686px 时宽于 480px（取舍见 schema description）。
+  captionFontSize: 0,
+  captionMaxWidth: 1,
+  // 批 5：backchannel 默认 true（产品决策；关 = 不挂 onBackchannel 回调，行为等同改造前）。
+  backchannelYield: true,
+  // Issue #15 批 1 / ADR-0012：打断抢救默认开（I10 有意豁免：默认体验破损=本 issue 存在原因）。
+  bargeInSalvage: true,
+  // Issue #15 批 4：LLM 纠错默认关（默认开=未申报的 I10 豁免+每条多一次 RTT/token）。
+  llmCorrect: false,
+  // E1：在线预设默认空 = 手动（沿用 Config 文件值，零行为变化）。
+  openaiPreset: "",
+  openaiBaseUrl: "",
+  openaiModel: "",
+  openaiApiKey: "",
+  // Q2 Key 跟预设走：面板按预设存的 key 表（空对象 = 全未配）。
+  openaiApiKeys: {},
+  mimoApiKey: "",
+  // P1-3：纠错词表默认空（与 Config 层 asrReplacements 默认 [] 对齐）。
+  asrReplacements: [],
+  // 批 G 任务 3：让位窗口默认 1500ms（与改造前批 5 行为字节等价；用户可调 500-3000ms）。
+  yieldMs: 1500
+};
+var DESC = {
+  ttsEngine: en.descTtsEngine,
+  kokoroModel: en.descKokoroModel,
+  voice: en.descVoice,
+  rate: en.descRate,
+  interruptLevel: en.descInterrupt,
+  silenceMs: en.descSilence,
+  idleTimeoutMinutes: en.descIdle,
+  modelHost: en.descModelHost,
+  autoSend: en.descAutoSend,
+  autoResume: en.descAutoResume,
+  mode: en.descMode,
+  readAloud: en.descReadAloud,
+  showCaptions: en.descShowCaptions,
+  showStatusBar: en.descShowStatusBar,
+  composerShortcut: en.descComposerShortcut,
+  bargeInMode: en.descBargeIn,
+  echoGateDb: en.descEchoGate,
+  shortcut: en.descShortcut,
+  spokenFormat: en.descSpokenFormat,
+  senseVoice: en.descSenseVoice,
+  wakeWord: en.descWakeWord,
+  toolBeep: en.descToolBeep,
+  senseITN: en.descSenseITN,
+  captionFontSize: en.descCaptionFontSize,
+  captionMaxWidth: en.descCaptionMaxWidth,
+  backchannelYield: en.descBackchannelYield,
+  bargeInSalvage: en.descBargeInSalvage,
+  llmCorrect: en.descLlmCorrect,
+  openaiPreset: en.descOpenaiPreset,
+  openaiBaseUrl: en.descOpenaiBaseUrl,
+  openaiModel: en.descOpenaiModel,
+  openaiApiKey: en.descOpenaiApiKey,
+  openaiApiKeys: en.descOpenaiApiKeys,
+  mimoApiKey: en.descMimoApiKey,
+  asrReplacements: en.descAsrReplacements,
+  yieldMs: en.descYieldMs
+};
+function createVoiceSettingsSchema(defs) {
+  const d = { ...VOICE_SETTINGS_DEFAULTS, ...defs };
+  return z2.object({
+    ttsEngine: z2.union(TTS_ENGINE_KINDS2.map((k) => z2.const(k))).default(d.ttsEngine).description(
+      DESC.ttsEngine
+    ),
+    kokoroModel: z2.union([z2.const("int8"), z2.const("fp32")]).default(d.kokoroModel).description(
+      DESC.kokoroModel
+    ),
+    voice: z2.string().default(d.voice).description(
+      DESC.voice
+    ),
+    rate: z2.number().min(0.5).max(2).default(d.rate).description(DESC.rate),
+    interruptLevel: z2.union([z2.const(0), z2.const(1), z2.const(2)]).default(d.interruptLevel).description(
+      DESC.interruptLevel
+    ),
+    silenceMs: z2.number().min(500).max(3e4).default(d.silenceMs).description(DESC.silenceMs),
+    idleTimeoutMinutes: z2.number().min(1).max(120).default(d.idleTimeoutMinutes).description(DESC.idleTimeoutMinutes),
+    modelHost: z2.string().default(d.modelHost).description(DESC.modelHost),
+    autoSend: z2.boolean().default(d.autoSend).description(DESC.autoSend),
+    // 批 7N 重做 5/5：与 strings.ts descAutoResume 同步——明确「下次进入语音会话即生效」。
+    autoResume: z2.boolean().default(d.autoResume).description(DESC.autoResume),
+    mode: z2.union([z2.const("toggle"), z2.const("hold"), z2.const("once")]).default(d.mode).description(DESC.mode),
+    readAloud: z2.union([z2.const("voice"), z2.const("always"), z2.const("off")]).default(d.readAloud).description(DESC.readAloud),
+    showCaptions: z2.boolean().default(d.showCaptions).description(DESC.showCaptions),
+    showStatusBar: z2.boolean().default(d.showStatusBar).description(DESC.showStatusBar),
+    composerShortcut: z2.string().default(d.composerShortcut).description(DESC.composerShortcut),
+    bargeInMode: z2.union([z2.const("auto"), z2.const("manual"), z2.const("detect")]).default(d.bargeInMode).description(DESC.bargeInMode),
+    echoGateDb: z2.number().min(3).max(12).default(d.echoGateDb).description(
+      DESC.echoGateDb
+    ),
+    shortcut: z2.string().default(d.shortcut).description(DESC.shortcut),
+    spokenFormat: z2.boolean().default(d.spokenFormat).description(DESC.spokenFormat),
+    senseVoice: z2.boolean().default(d.senseVoice).description(DESC.senseVoice),
+    wakeWord: z2.string().default(d.wakeWord).description(DESC.wakeWord),
+    toolBeep: z2.boolean().default(d.toolBeep).description(DESC.toolBeep),
+    senseITN: z2.boolean().default(d.senseITN).description(DESC.senseITN),
+    captionFontSize: z2.union([z2.const(0), z2.const(1), z2.const(2), z2.const(3)]).default(d.captionFontSize).description(
+      DESC.captionFontSize
+    ),
+    captionMaxWidth: z2.union([z2.const(0), z2.const(1), z2.const(2)]).default(d.captionMaxWidth).description(
+      DESC.captionMaxWidth
+    ),
+    backchannelYield: z2.boolean().default(d.backchannelYield).description(
+      DESC.backchannelYield
+    ),
+    // Issue #15 批 1 / ADR-0012：打断语音抢救（默认 true，I10 有意豁免）。
+    bargeInSalvage: z2.boolean().default(d.bargeInSalvage).description(
+      DESC.bargeInSalvage
+    ),
+    // Issue #15 批 4：LLM 纠错（默认 false）。
+    llmCorrect: z2.boolean().default(d.llmCorrect).description(
+      DESC.llmCorrect
+    ),
+    // E1：在线预设 id（'' = 手动沿用 Config 文件；已知 id 见 tts-openai.ts OPENAI_PRESETS）。
+    openaiPreset: z2.string().default(d.openaiPreset).description(
+      DESC.openaiPreset
+    ),
+    // 2026-11-19：在线 TTS 的 URL/模型/key 允许在设置卡片里填（不必改 profile YAML）。
+    openaiBaseUrl: z2.string().default(d.openaiBaseUrl).description(DESC.openaiBaseUrl),
+    openaiModel: z2.string().default(d.openaiModel).description(DESC.openaiModel),
+    // secret：GET /settings 会把它抹成空串，只回 hasOpenaiApiKey 布尔；POST 可写。
+    openaiApiKey: z2.string().role("secret").default(d.openaiApiKey).description(DESC.openaiApiKey),
+    // Q2 Key 跟预设走：面板按预设存的 key 表（值须为字符串；非字符串由 zod 拒收回 400）。
+    openaiApiKeys: z2.dict(z2.string()).default(d.openaiApiKeys ?? {}).description(DESC.openaiApiKeys),
+    mimoApiKey: z2.string().role("secret").default(d.mimoApiKey).description(DESC.mimoApiKey),
+    // P1-3：用户纠错词表（默认空；非法条目由 zod 整表拒绝，POST 回 400；上限 200 条与设置卡片一致，防超大覆盖层）。
+    asrReplacements: z2.array(AsrReplacementSchema).max(200).default(d.asrReplacements).description(
+      DESC.asrReplacements
+    ),
+    yieldMs: z2.number().min(500).max(3e3).default(d.yieldMs).description(
+      DESC.yieldMs
+    )
+  });
+}
+var VoiceSettingsSchema = createVoiceSettingsSchema();
+var OpenAiTtsConfig = z2.object({
+  baseUrl: z2.string().default("").description("API base URL, e.g. https://api.openai.com/v1, https://openrouter.ai/api/v1 or a self-hosted server."),
+  apiKey: z2.string().role("secret").default("").description("Bearer key; leave empty for servers without auth."),
+  apiKeys: z2.dict(z2.string().role("secret")).role("secret").default({}).description("Per-preset key override keyed by preset id (apiKeys[id] wins over apiKey). Keeps one credential per provider without editing the single key on every switch."),
+  model: z2.string().default("").description("Model name sent to the server."),
+  voice: z2.string().default("").description("Default voice name on the server (the voice setting overrides it)."),
+  instructions: z2.string().default("").description("Optional style instructions for models that accept them."),
+  responseFormat: z2.union([z2.const("mp3"), z2.const("wav")]).default("mp3"),
+  timeoutMs: z2.number().min(1e3).max(6e4).default(8e3).description("Per-sentence timeout; slower counts as unavailable."),
+  fallback: z2.union([z2.const("none"), z2.const("vits"), z2.const("kokoro")]).default("none").description("Local engine used while the server is unreachable or slow."),
+  fallbackVoice: z2.string().default("").description("Voice for the fallback engine (empty = its default).")
+});
+var MimoTtsConfig = z2.object({
+  apiKey: z2.string().role("secret").default("").description("MiMo API key (sent as the api-key header; never reuse another vendor key here)."),
+  baseUrl: z2.string().default("https://api.xiaomimimo.com/v1").description("MiMo API base URL; defaults to the official endpoint."),
+  model: z2.string().default("mimo-v2.5-tts").description("Model id: mimo-v2.5-tts / mimo-v2.5-tts-voicedesign / mimo-v2.5-tts-voiceclone."),
+  voice: z2.string().default("mimo_default").description("Preset voice id (the voice setting overrides it)."),
+  instructions: z2.string().default("").description("Natural-language style instruction (emotion, dialect, pace)."),
+  responseFormat: z2.union([z2.const("wav"), z2.const("mp3")]).default("wav").description("Container format; raw pcm is not supported because it cannot be labelled with a decodable MIME."),
+  timeoutMs: z2.number().min(1e3).max(6e4).default(8e3).description("Per-sentence timeout; slower counts as unavailable."),
+  fallback: z2.union([z2.const("none"), z2.const("vits"), z2.const("kokoro")]).default("none").description("Local engine used while the server is unreachable or slow."),
+  fallbackVoice: z2.string().default("").description("Voice for the fallback engine (empty = its default).")
+});
+var Config = z2.object({
+  enabled: z2.boolean().default(true),
+  cacheDir: z2.string().default(defaultModelCacheDir()),
+  modelHost: z2.string().default("https://huggingface.co"),
+  ttsEngine: z2.union(TTS_ENGINE_KINDS2.map((k) => z2.const(k))).default("edge"),
+  openaiTts: OpenAiTtsConfig,
+  mimoTts: MimoTtsConfig,
+  kokoroModel: z2.union([z2.const("int8"), z2.const("fp32")]).default("int8"),
+  allowLan: z2.boolean().default(false),
+  asrReplacements: z2.array(AsrReplacementSchema).default([]),
+  allowCustomModelHost: z2.boolean().default(false),
+  voice: z2.string().default("zh-CN-XiaoxiaoNeural"),
+  // I3（Issue #15 审查 Important）：数值旋钮补 min/max，与 VoiceSettingsValue schema
+  // （createVoiceSettingsSchema）逐字段一致。早年 Config 层是裸 z.number()——cordis.patch.yml
+  // 手滑写 rate:5 会得到五倍速朗读、silenceMs:10 会把每句话按音节碎切，且没有任何一层会拦。
+  // 两层同界：Config 是 baseline、settings schema 是覆盖层，任一层失守都让非法值直达运行时。
+  rate: z2.number().min(0.5).max(2).default(1.1),
+  interruptLevel: z2.union([z2.const(0), z2.const(1), z2.const(2)]).default(0),
+  silenceMs: z2.number().min(500).max(3e4).default(1500),
+  idleTimeoutMinutes: z2.number().min(1).max(120).default(5),
+  // 设置面板字段（与 VoiceSettingsValue 一一对应；0.1.7+ 由插件自身 Config 派生读取）。
+  // 注意：刻意不标 .volatile() —— schemastery 3.18.4 的 volatile 会破坏 schema 函数
+  // 调用形态（sv({}) → {field:{}}），而 0.1.5-rc.3 起的设置分层会调用插件 Config 做
+  // merge，{} 透过 mergeLayers 污染并触发 ValidationError（2026-09-23 实测）。
+  // 0.1.7 功能读取走 config 直接读，不依赖 volatile（仅官方 UI 自动投影受影响，
+  // 本插件自带 settings-form 设置面板 + /voice-mode/config，不受影响）。
+  autoSend: z2.boolean().default(true),
+  autoResume: z2.boolean().default(false),
+  mode: z2.union([z2.const("toggle"), z2.const("hold"), z2.const("once")]).default("toggle"),
+  readAloud: z2.union([z2.const("voice"), z2.const("always"), z2.const("off")]).default("voice"),
+  showCaptions: z2.boolean().default(true),
+  showStatusBar: z2.boolean().default(true),
+  bargeInMode: z2.union([z2.const("auto"), z2.const("manual"), z2.const("detect")]).default("detect"),
+  // I3 + M7（zod 界）：echoGateDb / yieldMs 与 settings schema 同界（3-12 dB / 500-3000ms）。
+  // client 与 NumberField 虽会 clamp，但那只是 UI 兜底——Config 层无界时 YAML 手滑
+  // 仍可把回声门阈设成 0（句句误打断）或让位窗口设成 60000（让位后一分钟不说话）。
+  echoGateDb: z2.number().min(3).max(12).default(6),
+  shortcut: z2.string().default("Ctrl+Shift+V"),
+  composerShortcut: z2.string().default("Alt+Enter"),
+  spokenFormat: z2.boolean().default(true),
+  senseVoice: z2.boolean().default(true),
+  wakeWord: z2.string().default(""),
+  toolBeep: z2.boolean().default(false),
+  senseITN: z2.boolean().default(true),
+  captionFontSize: z2.union([z2.const(0), z2.const(1), z2.const(2), z2.const(3)]).default(0),
+  captionMaxWidth: z2.union([z2.const(0), z2.const(1), z2.const(2)]).default(1),
+  backchannelYield: z2.boolean().default(true),
+  // Issue #15 批 4：LLM 纠错默认关。
+  llmCorrect: z2.boolean().default(false),
+  // Issue #15 批 1 / ADR-0012：打断语音抢救（默认 true，I10 有意豁免）。
+  bargeInSalvage: z2.boolean().default(true),
+  // I3 + M7（zod 界）：500-3000ms，与 settings schema 一致。
+  yieldMs: z2.number().min(500).max(3e3).default(1500)
+});
+
+// src/preview-errors.ts
+var PREVIEW_NETWORK_PATTERN = /fetch failed|ECONN|ENOTFOUND|getaddrinfo|ETIMEDOUT|EAI_AGAIN|network|unreachable|socket hang up|aborted|WebSocket error/i;
+var PREVIEW_AUTH_PATTERN = /HTTP 401|HTTP 403|unauthorized|invalid[ _-]?api[ _-]?key|incorrect api key|authentication failed|missing api key/i;
+var PREVIEW_ENGINE_PATTERN = /model download|model verify|init failed|child exited|tts child|local TTS|prepare|sherpa|local Kokoro|closed|init cooldown/i;
+var PREVIEW_TEXT_PATTERN = /empty or invalid audio|invalid audio|invalid text|too long|truncat|exceeds \d+ bytes|bad_payload|bad_audio|invalid base64|textual body/i;
+function classifyPreviewError(msg) {
+  if (PREVIEW_TEXT_PATTERN.test(msg)) return "text";
+  if (PREVIEW_AUTH_PATTERN.test(msg)) return "auth";
+  if (PREVIEW_NETWORK_PATTERN.test(msg)) return "network";
+  if (PREVIEW_ENGINE_PATTERN.test(msg)) return "engine";
+  return "unknown";
+}
+var PREVIEW_ERROR_CODES = {
+  network: "preview_network",
+  engine: "preview_engine",
+  text: "preview_text",
+  auth: "preview_auth",
+  unknown: "preview_unknown"
+};
+
+// src/index.ts
+import { dirname as dirname2, join as join6 } from "node:path";
+import { rm } from "node:fs/promises";
 
 // src/asr-host.ts
-import { join as join2 } from "node:path";
+import { statSync } from "node:fs";
+import { join as join3 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 
@@ -1327,7 +2337,7 @@ import sherpa_onnx from "sherpa-onnx";
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join as join2 } from "node:path";
 var HOST_PRIMARY = "https://huggingface.co";
 var HOST_FALLBACK = "https://hf-mirror.com";
 var ALLOWED_MODEL_HOSTNAMES = ["huggingface.co", "hf.co", "hf-mirror.com"];
@@ -1453,7 +2463,7 @@ async function fetchWithHeadersTimeout(url, init, ac = new AbortController()) {
 }
 async function ensureModelFile(opts) {
   const { repoDir, spec, primaryHost, broadcast } = opts;
-  const localPath = join(repoDir, spec.file);
+  const localPath = join2(repoDir, spec.file);
   const partPath = `${localPath}.part`;
   const existing = await stat(localPath).catch(() => null);
   if (existing?.isFile()) {
@@ -1465,7 +2475,7 @@ async function ensureModelFile(opts) {
     }
     await unlink(localPath).catch(() => void 0);
   }
-  await mkdir(join(repoDir, spec.file.includes("/") ? spec.file.slice(0, spec.file.lastIndexOf("/")) : ""), {
+  await mkdir(join2(repoDir, spec.file.includes("/") ? spec.file.slice(0, spec.file.lastIndexOf("/")) : ""), {
     recursive: true
   }).catch(() => void 0);
   const hosts = [...new Set([primaryHost, HOST_PRIMARY, HOST_FALLBACK].filter(Boolean))];
@@ -1565,15 +2575,15 @@ async function countTreeFiles(dir) {
   return ents.filter((e) => e.isFile() && !e.name.endsWith(".part") && e.name !== TREE_MANIFEST).length;
 }
 async function treeCompleteLocally(repoDir, subdir, sentinel, minFiles) {
-  const subRoot = join(repoDir, subdir);
-  const raw = await readFile(join(subRoot, TREE_MANIFEST), "utf8").catch(() => null);
+  const subRoot = join2(repoDir, subdir);
+  const raw = await readFile(join2(subRoot, TREE_MANIFEST), "utf8").catch(() => null);
   if (raw !== null) {
     try {
       const m = JSON.parse(raw);
       const files = m.files ?? [];
       if (files.length > 0) {
         for (const f of files) {
-          const st = await stat(join(repoDir, f.rel)).catch(() => null);
+          const st = await stat(join2(repoDir, f.rel)).catch(() => null);
           if (!st?.isFile() || st.size !== f.size) return false;
         }
         return true;
@@ -1582,13 +2592,13 @@ async function treeCompleteLocally(repoDir, subdir, sentinel, minFiles) {
     }
   }
   if (!sentinel || !minFiles) return false;
-  if (!(await stat(join(repoDir, sentinel)).catch(() => null))?.isFile()) return false;
+  if (!(await stat(join2(repoDir, sentinel)).catch(() => null))?.isFile()) return false;
   return await countTreeFiles(subRoot) >= minFiles;
 }
 async function ensureModelTree(opts) {
   const { repo, repoDir, subdir, primaryHost, allowCustomHost, broadcast } = opts;
   const hosts = [...new Set([primaryHost, HOST_PRIMARY, HOST_FALLBACK].filter(Boolean))];
-  const subRoot = join(repoDir, subdir);
+  const subRoot = join2(repoDir, subdir);
   if (await treeCompleteLocally(repoDir, subdir, opts.sentinel, opts.minFiles)) return true;
   await mkdir(subRoot, { recursive: true }).catch(() => void 0);
   let tree = [];
@@ -1630,14 +2640,14 @@ async function ensureModelTree(opts) {
     for (; ; ) {
       const rel = queue.shift();
       if (rel === void 0) return;
-      const localPath = join(repoDir, rel);
+      const localPath = join2(repoDir, rel);
       const partPath = localPath + ".part";
       const localSt = await stat(localPath).catch(() => null);
       if (localSt?.isFile() && localSt.size > 0) {
         done++;
         continue;
       }
-      await mkdir(join(repoDir, rel.slice(0, rel.lastIndexOf("/"))), { recursive: true }).catch(() => void 0);
+      await mkdir(join2(repoDir, rel.slice(0, rel.lastIndexOf("/"))), { recursive: true }).catch(() => void 0);
       let ok = false;
       for (const host of hosts) {
         try {
@@ -1693,11 +2703,11 @@ async function ensureModelTree(opts) {
   if (allOk) {
     const files = [];
     for (const rel of tree) {
-      const st = await stat(join(repoDir, rel)).catch(() => null);
+      const st = await stat(join2(repoDir, rel)).catch(() => null);
       if (st?.isFile()) files.push({ rel, size: st.size });
     }
     if (files.length === tree.length) {
-      await writeFile(join(subRoot, TREE_MANIFEST), JSON.stringify({ files })).catch(() => void 0);
+      await writeFile(join2(subRoot, TREE_MANIFEST), JSON.stringify({ files })).catch(() => void 0);
     }
   }
   return allOk;
@@ -1770,9 +2780,9 @@ function createAsrRuntime(options) {
     if (event === "asr-progress") lastProgress = payload;
     broadcast(event, payload);
   };
-  const repoDir = join2(cacheDir, MODEL_REPO);
-  const vadDir = join2(cacheDir, VAD_REPO);
-  const senseDir = join2(cacheDir, SENSE_REPO);
+  const repoDir = join3(cacheDir, MODEL_REPO);
+  const vadDir = join3(cacheDir, VAD_REPO);
+  const senseDir = join3(cacheDir, SENSE_REPO);
   const normalizedModelHost = () => validateModelHost(modelHost(), allowCustomHost) ?? HOST_PRIMARY;
   const freeSegment = (s) => {
     if (s.freed) return;
@@ -1840,7 +2850,7 @@ function createAsrRuntime(options) {
     if (!await ensureModels()) return null;
     if (recognizerDisposed) return null;
     if (recognizer) return recognizer;
-    const t = (f) => join2(repoDir, f);
+    const t = (f) => join3(repoDir, f);
     recognizer = createOnlineRecognizer({
       modelConfig: {
         transducer: {
@@ -1860,7 +2870,7 @@ function createAsrRuntime(options) {
   let vadLoading = null;
   let vadFailAt = 0;
   const ensureVadModel = async () => {
-    if (vadModelReady) return join2(vadDir, VAD_FILES[0].file);
+    if (vadModelReady) return join3(vadDir, VAD_FILES[0].file);
     if (Date.now() < vadFailAt) return null;
     if (!vadLoading) {
       vadLoading = (async () => {
@@ -1871,7 +2881,7 @@ function createAsrRuntime(options) {
           }
         }
         vadModelReady = true;
-        return join2(vadDir, VAD_FILES[0].file);
+        return join3(vadDir, VAD_FILES[0].file);
       })().finally(() => {
         vadLoading = null;
         lastProgress = null;
@@ -1922,7 +2932,7 @@ function createAsrRuntime(options) {
   let senseFailAt = 0;
   let senseWorkerFailAt = 0;
   const ensureSenseModel = async () => {
-    if (senseModelReady) return join2(senseDir, SENSE_FILES[0].file);
+    if (senseModelReady) return join3(senseDir, SENSE_FILES[0].file);
     if (Date.now() < senseFailAt) return null;
     if (!senseLoading) {
       senseLoading = (async () => {
@@ -1933,7 +2943,7 @@ function createAsrRuntime(options) {
           }
         }
         senseModelReady = true;
-        return join2(senseDir, SENSE_FILES[0].file);
+        return join3(senseDir, SENSE_FILES[0].file);
       })().finally(() => {
         senseLoading = null;
         lastProgress = null;
@@ -2318,14 +3328,14 @@ function createAsrRuntime(options) {
         name: n.file,
         exists: (() => {
           try {
-            return statSync(join2(repoDir, n.file)).isFile();
+            return statSync(join3(repoDir, n.file)).isFile();
           } catch {
             return false;
           }
         })(),
         size: (() => {
           try {
-            return statSync(join2(repoDir, n.file)).size;
+            return statSync(join3(repoDir, n.file)).size;
           } catch {
             return 0;
           }
@@ -2333,21 +3343,21 @@ function createAsrRuntime(options) {
       }));
       const vadSize = (() => {
         try {
-          return statSync(join2(vadDir, VAD_FILES[0].file)).size;
+          return statSync(join3(vadDir, VAD_FILES[0].file)).size;
         } catch {
           return 0;
         }
       })();
       const senseSize = (() => {
         try {
-          return statSync(join2(senseDir, SENSE_FILES[0].file)).size;
+          return statSync(join3(senseDir, SENSE_FILES[0].file)).size;
         } catch {
           return 0;
         }
       })();
       const senseAllExist = SENSE_FILES.every((f) => {
         try {
-          const st = statSync(join2(senseDir, f.file));
+          const st = statSync(join3(senseDir, f.file));
           return st.isFile() && st.size > 0;
         } catch {
           return false;
@@ -2484,16 +3494,6 @@ function handleAsrRequest(asr, activeSessionId, req, res) {
       respondJson(res, 500, { code: "internal", error: "internal error" });
     });
   });
-}
-
-// src/asr-replacements.ts
-import z from "@deepseek-ai/schemastery";
-var AsrReplacementSchema = z.object({
-  from: z.array(z.string()).description('Spellings the recognizer produces, e.g. ["sakeena"]; case-insensitive, whitespace between Latin and CJK text ignored.'),
-  to: z.string().description('The spelling you want, e.g. "Sakina".')
-});
-function createAsrReplacer2(rules, onHit) {
-  return createAsrReplacer(rules, onHit);
 }
 
 // src/tts-queue.ts
@@ -3101,8 +4101,23 @@ function resolveNativeRuntime(opts = {}) {
 
 // src/tts-local.ts
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-import { join as join3 } from "node:path";
+import { join as join4 } from "node:path";
 import { statSync as statSync2 } from "node:fs";
+
+// src/voice-catalog.ts
+var OPENAI_PRESETS = Object.fromEntries(
+  Object.entries(TTS_OPENAI_PRESETS).map(([id, p2]) => [
+    id,
+    {
+      baseUrl: p2.baseUrl,
+      model: p2.model,
+      voice: p2.voice,
+      voices: [...p2.voices]
+    }
+  ])
+);
+
+// src/tts-local.ts
 var TTS_MODEL_REPO = "csukuangfj/sherpa-onnx-vits-zh-ll";
 var KOKORO_MODEL_DIR_INT8 = "csukuangfj/kokoro-int8-multi-lang-v1_1";
 var KOKORO_MODEL_DIR_FP32 = "csukuangfj/kokoro-multi-lang-v1_1";
@@ -3162,12 +4177,12 @@ function pcmToWav(pcm, sampleRate) {
 var VITS_SPEC = {
   files: TTS_MODEL_FILES,
   workerPaths: (dir) => ({
-    model: join3(dir, "model.onnx"),
-    lexicon: join3(dir, "lexicon.txt"),
-    tokens: join3(dir, "tokens.txt"),
-    date: join3(dir, "date.fst"),
-    phone: join3(dir, "phone.fst"),
-    number: join3(dir, "number.fst")
+    model: join4(dir, "model.onnx"),
+    lexicon: join4(dir, "lexicon.txt"),
+    tokens: join4(dir, "tokens.txt"),
+    date: join4(dir, "date.fst"),
+    phone: join4(dir, "phone.fst"),
+    number: join4(dir, "number.fst")
   }),
   defaultVoice: "suyingxue",
   toSid: voiceToSid
@@ -3183,14 +4198,14 @@ var KOKORO_SHARED_FILES = [
   { file: "phone-zh.fst", sha256: "1ac2b6fa56b1442320c4de7db08353bab8963a2b57f365eebcdd3a2d3562f8d7" }
 ];
 var kokoroWorkerPaths = (dir, modelFile) => ({
-  model: join3(dir, modelFile),
-  voices: join3(dir, "voices.bin"),
-  tokens: join3(dir, "tokens.txt"),
-  dataDir: join3(dir, "espeak-ng-data"),
-  lexicon: [join3(dir, "lexicon-us-en.txt"), join3(dir, "lexicon-zh.txt")].join(","),
-  date: join3(dir, "date-zh.fst"),
-  phone: join3(dir, "phone-zh.fst"),
-  number: join3(dir, "number-zh.fst"),
+  model: join4(dir, modelFile),
+  voices: join4(dir, "voices.bin"),
+  tokens: join4(dir, "tokens.txt"),
+  dataDir: join4(dir, "espeak-ng-data"),
+  lexicon: [join4(dir, "lexicon-us-en.txt"), join4(dir, "lexicon-zh.txt")].join(","),
+  date: join4(dir, "date-zh.fst"),
+  phone: join4(dir, "phone-zh.fst"),
+  number: join4(dir, "number-zh.fst"),
   lang: ""
 });
 function kokoroSpec(model) {
@@ -3218,7 +4233,7 @@ function createSherpaLocalEngine(options) {
   const kokoroModel = options.model ?? "int8";
   const spec = options.kind === "kokoro" ? kokoroSpec(kokoroModel) : VITS_SPEC;
   const repoName = options.kind === "kokoro" ? kokoroModelDir(kokoroModel) : TTS_MODEL_REPO;
-  const repoDir = join3(cacheDir, repoName);
+  const repoDir = join4(cacheDir, repoName);
   const workerPath = fileURLToPath2(new URL("./tts-vits-worker.cjs", import.meta.url));
   let child = null;
   let childInit = false;
@@ -3411,7 +4426,7 @@ function createSherpaLocalEngine(options) {
     },
     status() {
       const files = spec.files.map((f) => {
-        const p2 = join3(repoDir, f.file);
+        const p2 = join4(repoDir, f.file);
         let exists = false;
         let size = 0;
         try {
@@ -3583,438 +4598,6 @@ var RateLimiter = class {
   }
 };
 
-// src/strings.ts
-var en = {
-  stateVoiceMode: "Voice Mode",
-  ttsNoticeFail: "Read-aloud connection failed: retrying\u2026",
-  ttsSkipNotice: "One sentence failed to read and was skipped (resend the message to retry)",
-  ttsUnavailableNotice: "Read-aloud keeps failing: cloud TTS is unavailable. Try again later, or switch the read-aloud engine to local VITS / Kokoro in settings",
-  replayLastLabel: "Replay last sentence",
-  replayTurnLabel: "Replay last reply",
-  versionMismatchNotice: "UI and host builds differ (UI {client} / host {host}): host-side fixes only apply after restarting dsh. Refresh the page first; if this persists, restart the host process",
-  ttsProbeFail: "Read-aloud self-check failed: the cloud endpoint may have changed, or the network is down. Switch to local/another engine in settings, then run Self-test",
-  enterFail: "Failed to enter voice mode",
-  disabled: "Voice mode disabled (plugin enabled=false)",
-  sendFailKept: "Send failed; text kept in draft",
-  micDenied: "Microphone denied: allow mic access for this site",
-  micBusy: "Microphone is in use by another program \u2014 close it and retry",
-  micUnavailable: "Microphone unavailable",
-  recognizing: "Recognizing\u2026",
-  // UX-I1 联动态：纠错在途 / 纠错放弃回退 / 附和词忽略 / 语音按钮态文案。
-  correctFixing: "Correcting\u2026",
-  correctAbandoned: "Original text kept in draft",
-  backchannelDropped: "Backchannel ignored, not sent",
-  buttonLoading: "Loading\u2026",
-  buttonListening: "Listening",
-  holdToTalk: "Hold to talk",
-  releaseToSend: "Release to send",
-  entering: "Entering\u2026",
-  voiceBtn: "Voice",
-  ariaActive: "Voice mode active",
-  ariaEnter: "Enter voice mode",
-  ariaPendingCancelHint: "activate again to cancel",
-  titleHold: "Hold-to-talk mode \xB7 hold mic or Ctrl to speak, release to send; Esc cancels, double-Esc exits",
-  titleHoldMac: "Hold-to-talk mode \xB7 hold mic or \u2303 Control to speak, release to send; Esc cancels, double-Esc exits",
-  titleToggle: "Continuous listening \xB7 hold and release Ctrl while speaking to send now; Esc stops playback, click or double-Esc exits",
-  titleToggleMac: "Continuous listening \xB7 hold and release \u2303 Control while speaking to send now; Esc stops playback, click or double-Esc exits",
-  titleOnce: "One-shot mode \xB7 speak once to auto-send, exits after the reply finishes reading; click or double-Esc to exit",
-  titleEnter: "Enter voice mode",
-  titleEnterHold: "Hold to talk: press and hold the mic directly to speak (release to send), or use the shortcut to enter",
-  titleShortcutSuffix: " (shortcut: {keys})",
-  titleShortcutComposerSuffix: " (shortcut: {keys}; in composer: {composerKeys})",
-  loadingModel: "Loading model\u2026",
-  listening: "Listening\u2026",
-  thinking: "Thinking\u2026",
-  barHold: "Hold to talk \xB7 hold the mic button or Ctrl to speak, release to send (Esc cancels)",
-  barHoldMac: "Hold to talk \xB7 hold the mic button or \u2303 Control to speak, release to send (Esc cancels)",
-  barHolding: "Recording \u2014 release to send (slide up or press Esc to cancel)",
-  barOnce: "One-shot \xB7 speak your request; sends on pause and exits after reading",
-  barListening: "Voice mode \xB7 listening\u2026",
-  wakeWord: "Wake word",
-  sayWake: 'Say "{wake}" to start',
-  reading: "Reading aloud\u2026",
-  readingManual: "Reading aloud \xB7 hold mic or Ctrl to interrupt",
-  readingManualMac: "Reading aloud \xB7 hold mic or \u2303 Control to interrupt",
-  recognitionFail: "Recognition failed, try again",
-  holdTrimmedNotice: "Hold-to-talk exceeded about 48 s: only the last part was recognised (earlier audio was dropped)",
-  utteranceTooLong: "That utterance was too long (over the per-utterance limit, about a minute): skipped \u2014 please speak it again in shorter parts",
-  interruptedNotice: "Playback interrupted \u2014 go ahead",
-  senseDegradedNotice: "Final-pass model failed to load; temporarily using the backup recogniser (accuracy may drop slightly)",
-  partialFail: "Live captions temporarily unavailable (recognition channel error, retrying)",
-  detectFail: "Break-in detection temporarily unavailable (detect channel error, retrying)",
-  sseReconnect: "State sync disconnected, reconnecting\u2026",
-  diagCopy: "Copy diagnostics",
-  diagCopied: "Diagnostics copied",
-  diagCopyFailed: "Copy failed (clipboard rejected by browser)",
-  sessionExpired: "Voice session expired, reconnecting\u2026",
-  sessionExpiredFail: "Voice session reconnect failed; please re-enter voice mode",
-  modelDownloadFail: "Model download failed ({file}): check network and re-enter voice mode",
-  startFail: "Voice mode failed to start: {err}",
-  holdDots: "Hold to talk\u2026",
-  exit: "Exit",
-  micMoreMenu: "Voice quick settings",
-  configUnavailableNote: " (settings document not ready; retrying \u2014 the panel will appear when it is).",
-  previewNameFirst: "Enter a voice ShortName first",
-  previewDisabled: "Voice mode disabled (plugin enabled=false); preview unavailable",
-  // 批 G 任务 6：本地 TTS 引擎未下载模型时禁用试听按钮 + 提示。
-  previewModelMissing: "Download the local model first (see the engine status above)",
-  previewModelLoading: "Local model is downloading \u2014 please wait",
-  previewPlayFail: "Preview failed: cannot play this voice",
-  previewAutoplay: "Autoplay blocked \u2014 click preview again",
-  previewCheck: "Preview failed: check network or ShortName",
-  previewRateLimited: "Preview too frequent \u2014 wait a few seconds (20/min limit)",
-  previewTimeout: "Synthesis timed out: model still loading, retry in a few seconds",
-  previewBtnTitle: "Preview voice (current rate)",
-  synthesizing: "Synthesizing\u2026",
-  preview: "Preview",
-  // E1 online presets.
-  openaiPresetLabel: "Online preset",
-  descOpenaiPreset: "Pick a preset to auto-fill base URL and model (usually just enter the API key); choose Custom to enter your own URL/model, or Follow config file to use profile openaiTts values. Click Test read-aloud to test inline",
-  presetCustom: "Follow the config file",
-  presetCustomCustom: "Custom (fill below)",
-  presetCustomHint: "With this selected, configure any OpenAI-compatible service in the Endpoint / Model / API key fields below",
-  openaiAdvancedShow: "Custom endpoint / fallback API key",
-  openaiAdvancedHide: "Hide advanced overrides",
-  voiceServerDefaultOption: "Server default voice",
-  presetCosy: "SiliconFlow \xB7 CosyVoice2",
-  presetFish: "SiliconFlow \xB7 Fish Speech 1.5",
-  presetCosyNote: "About $7.15 per million UTF-8 bytes, ~150ms; text goes to api.siliconflow.cn",
-  presetFishNote: "About $15 per million UTF-8 bytes (billed per UTF-8 byte); text goes to api.siliconflow.cn",
-  presetOpenrouter: "OpenRouter \xB7 OpenAI TTS",
-  presetOpenrouterNote: "Billed through the selected model; text goes to openrouter.ai; OpenAI terms require disclosing that the voice is AI-generated",
-  presetOpenaiOfficial: "OpenAI official \xB7 gpt-4o-mini-tts",
-  presetOpenaiOfficialNote: "Billed at OpenAI list prices; text goes to api.openai.com; OpenAI terms require disclosing that the voice is AI-generated",
-  presetGroq: "Groq \xB7 PlayAI TTS",
-  presetGroqNote: "Billed at Groq prices; text goes to api.groq.com; English voices such as Fritz-PlayAI",
-  presetSelfKokoro: "Self-hosted \xB7 Kokoro-FastAPI",
-  presetSelfKokoroNote: "Local server (default 127.0.0.1:8880); no per-call fee; text stays on your network. You must deploy it first",
-  presetSelfVllm: "Self-hosted \xB7 vLLM-Omni",
-  presetSelfVllmNote: "Local server (default 127.0.0.1:8000); no per-call fee; text stays on your network. You must deploy it first",
-  presetKeyNote: "After picking one, fill the API Key field below (the profile openaiTts.apiKey/apiKeys still work). The key stays on the host and is never sent back to the browser",
-  presetKeySaved: "Saved (panel)",
-  presetKeyFromConfig: "Configured (profile)",
-  presetKeyMissing: "No key",
-  presetDataMissing: "Preset data not loaded (host /presets unavailable): restart the host or reload the page",
-  presetReload: "Reload presets",
-  // 2026-11-19: online TTS is configurable from the settings card (URL/model/key), no profile YAML edit needed.
-  openaiBaseUrlLabel: "Endpoint (base URL)",
-  descOpenaiBaseUrl: "OpenAI-compatible endpoint, usually ending in /v1 (the plugin appends /audio/speech). Empty = use the preset or the profile openaiTts.baseUrl",
-  openaiModelLabel: "Model",
-  descOpenaiModel: "TTS model on that endpoint, e.g. gpt-4o-mini-tts or FunAudioLLM/CosyVoice2-0.5B. Empty = use the preset or the profile",
-  openaiApiKeyLabel: "API key",
-  descOpenaiApiKey: "The key stays on the host (0600 settings file); it is never sent back to the browser and never logged. Empty = use the profile openaiTts.apiKeys[preset]/apiKey; a value here overrides it",
-  openaiApiKeysLabel: "Per-preset keys (follow the preset)",
-  descOpenaiApiKeys: "One key per online preset: whichever preset is selected uses its own key. Empty entries fall back to the global key above, then the profile. Host-side only",
-  mimoApiKeyLabel: "MiMo API key",
-  descMimoApiKey: "Xiaomi MiMo key (sent as the api-key header, not Bearer). Host-side only; empty = use the profile mimoTts.apiKey",
-  secretSaved: "Saved",
-  secretFromConfig: "Configured (config file)",
-  secretSaveFailed: "Save failed: the host did not accept it (check for policy restrictions)",
-  secretKeep: "Saved (leave empty to keep)",
-  secretClear: "Clear",
-  secretClearing: "Clearing\u2026",
-  secretHintBrowser: "Typed values go straight to the local host and are stored with 0600; never written to chat or logs",
-  secretPlaceholderEmpty: "Paste the key (after saving only Saved is shown)",
-  secretCleared: "Cleared",
-  secretClearedConfigRemains: "Removed the key from settings; the config file (openaiTts/mimoTts) still has one and will keep using it",
-  // P1-4 dictation-only preset.
-  // P1-3 correction wordlist.
-  replTitle: "Correction wordlist",
-  replFromPh: "Misheard spellings, comma-separated",
-  replToPh: "Wanted spelling",
-  replAdd: "Add",
-  replDelete: "Del",
-  replEmpty: "No rules yet",
-  replHits: "hits",
-  replExport: "Export",
-  replImport: "Import",
-  replInvalid: "Invalid rule: non-empty from and to, comma-separate multiple spellings",
-  replBadFile: "File is not a valid wordlist JSON (array [{from[], to}], max 200 rules)",
-  replUnreadable: "The stored wordlist is unreadable or over the limit; editing is disabled to avoid overwriting it. Export a backup first, then import a new wordlist",
-  replSaveFail: "Save failed (nothing was written); rules unchanged. Check whether the plugin is disabled or the settings store is read-only",
-  replTooLarge: "Wordlist is too large (over ~12KB): reduce the number of rules or shorten the spellings",
-  // P1-1 self-test: separate synthesis / playback verdicts.
-  selftestTitle: "Test read-aloud",
-  selftestHint: "Synthesize and play once: it speaks on success, and points to the engine, key or network on failure",
-  selftestRun: "Test read-aloud",
-  selftestRunning: "Testing\u2026",
-  selftestSynth: "Synthesis",
-  selftestPlay: "Playback",
-  selftestOk: "OK",
-  selftestFail: "Failed",
-  selftestCheck: "Self-test failed: check network, engine status, or voice name",
-  selftestTimeout: "Synthesis timed out: model still loading, retry self-test in a few seconds",
-  selftestAutoplay: "Browser blocked autoplay \u2014 run self-test again",
-  selftestRateLimited: "Preview requests are rate limited (20/min shared with Preview): wait a few seconds and run self-test again",
-  selftestDisabled: "Voice mode is disabled (plugin enabled=false), so the self-test cannot run",
-  switchToLocalTts: "Switch to local Kokoro (first use downloads ~109MB, then works offline)",
-  custom: "Custom",
-  voicePrev: "Previous voice",
-  voiceNext: "Next voice",
-  descVoice: "Edge cloud voices (auto-loads all Microsoft voices; common Chinese voices pinned on top; \u25C0\u25B6 or dropdown; custom ShortName allowed)",
-  descVoiceLocal: "Local voice (vits, all 5 speakers listed; dropdown or \u25C0\u25B6; no custom needed)",
-  descTtsEngine: "Local VITS (Chinese only) / Local Kokoro (Chinese + English) / Edge cloud (most natural, text sent to Microsoft) / OpenAI-compatible server (self-hosted or hosted, text sent to the configured URL) / Xiaomi MiMo (TTS series free for a limited time, text sent to Xiaomi)",
-  engineVits: "Local VITS",
-  engineKokoro: "Local Kokoro",
-  engineEdge: "Edge cloud",
-  engineOpenai: "OpenAI-compatible",
-  engineMimo: "Xiaomi MiMo",
-  descVoiceOpenai: "Pick the online preset above first, then pick a voice from that service list below; for a custom endpoint, empty means the server default voice. A typed value overrides the list",
-  descVoiceMimo: "MiMo preset voice id (empty = mimoTts.voice from the config, default mimo_default). Presets: mimo_default, Mia, Chloe, Milo, Dean, plus four Chinese-named voices (Bingtang/Moli/Suda/Baihua) \u2014 enter them by their native Chinese names as listed on the MiMo docs",
-  engineRemoteDown: "server unavailable",
-  errMimoKeyMissing: "MiMo API key is not configured: enter it in this settings card or set mimoTts.apiKey in the profile",
-  engineUnavailableShort: "Unavailable",
-  errOpenaiConfigMissing: "Endpoint is not configured yet: pick a provider under Online preset (usually only the key is needed), or choose Custom and fill the endpoint and model",
-  engineMissingKey: "API key missing",
-  rowInfo: "Details",
-  voiceDefaultOption: "Default ({name})",
-  voiceCurrentOption: "Current ({name})",
-  segInput: "Voice input",
-  segReadAloud: "Read aloud",
-  segDisplay: "Display & interaction",
-  segAdvanced: "Advanced",
-  segListLabel: "Settings sections",
-  segTuning: "Tuning & troubleshooting",
-  segReplacements: "Corrections",
-  errApiKeyMissingHint: "Read-aloud requires an API key: fill the key above and click Test read-aloud, or switch to a local engine",
-  ttsKeyMissingNotice: "Online read-aloud has no API key: recognition and captions work, but speech will fail. Fill the key under Settings \u2192 Voice mode, or switch to Edge / local VITS / Kokoro",
-  ttsProbeAuthFail: "The service rejected read-aloud (usually a missing or invalid API key): fill or update the key under Settings \u2192 Voice mode, or switch to a local engine",
-  previewAuth: "The server rejected authentication: API key missing or invalid",
-  errRemoteTts: "The TTS server is unreachable, failing or too slow; the local fallback reads aloud meanwhile if one is configured",
-  descVoiceKokoro: "Kokoro zh-en voices (103; \u25C0\u25B6 to cycle; 48-51 named Chinese, others numbered with measured gender; mixed zh-en supported)",
-  descRate: "Speech rate (0.5 slow \u2013 2.0 fast, 1.1 default; more compact replies)",
-  descInterrupt: "Interrupt sensitivity (0 high \u22480.3 s confirm / 1 medium \u22480.2 s / 2 low \u22480.1 s, most responsive); lower = higher barrier = harder to interrupt",
-  descBargeIn: "Barge-in mode (detect: auto-probe native echo cancellation and switch playback to hold-to-interrupt when inactive \u2014 default; auto: force interrupt by speaking \u2014 headphones/quiet; manual: recommended for speakers \u2014 speak directly or say the wake word when idle, and hold mic/Ctrl to interrupt while the agent is playing so speaker echo never self-interrupts)",
-  bargeInDetect: "Auto-detect",
-  bargeInAuto: "Auto",
-  bargeInManual: "Manual",
-  descEchoGate: "Echo gate threshold (dB, default 6): auto barge-in requires the residual to exceed the echo floor by this value. With the native browser AEC active, this gate is idle; it kicks in as a fallback in Safari or environments without native AEC (e.g. some headphones). Raise (8-10) if speaker echo still interrupts, lower (3-4) if hard to interrupt",
-  descShortcut: "Shortcut to enter/exit voice mode (e.g. Ctrl+Shift+V; empty disables it, mic button only; avoid browser-reserved combos like Ctrl+W/N/T)",
-  vadDetected: "VAD speech",
-  aecOff: "Native AEC off",
-  aecOffHint: "Native echo cancellation is not active (speaker echo may self-interrupt); use headphones or Manual barge-in",
-  // 批 7O（ADR-0006）：detect 模式第一级探测降级提示（英文）。
-  bargeInDetectFallback: "Native echo cancellation is off: speak directly when idle, hold to interrupt playback",
-  // R1 收尾（fix-client 直连 tk() 调用）：连续 3 次回声拒断的解释出口 + 快捷键非法停用提示。
-  echoRejectHint: "Strong echo detected \u2014 barge-in is limited by echo protection. Use headphones or switch to manual barge-in",
-  shortcutInvalid: "Invalid shortcut, disabled. Fix it in settings (e.g. Ctrl+Shift+V); leave empty to use the mic button only",
-  descComposerShortcut: "Shortcut to toggle voice mode while the composer has focus (default Alt/Option+Enter)",
-  composerShortcutLabel: "Enter / exit voice mode (in composer)",
-  shortcutRecord: "Record",
-  shortcutRecording: "Press a key combo\u2026",
-  shortcutCancel: "Cancel",
-  shortcutNeedModifier: "At least one modifier is required",
-  shortcutUnsupportedKey: "Only letters, digits, Enter, Space and Tab are supported",
-  shortcutPlaceholder: "Click Record, then press a combo",
-  shortcutReset: "Reset shortcuts",
-  shortcutNote: "Alt/Option+Enter toggles inside the composer; Cmd / Ctrl / Alt / Shift combos are supported; leaving it empty means mic button only. While recording, Backspace clears and Esc cancels; avoid browser-reserved combos (Cmd+W / T / N / L). Changes apply immediately.",
-  secShortcut: "Shortcut",
-  elapsedHint: "Current voice session duration",
-  botLevelsHint: "AI playback level (blue bar = TTS playback, green bar = microphone)",
-  interruptConfirm: "interrupt confirm",
-  sev0: "0 high",
-  sev1: "1 medium",
-  sev2: "2 low",
-  // 数值单位（设置卡片「当前生效值」用：中文汉字单位、英文国际缩写，避免「1500 ms」直出）
-  unitMs: "ms",
-  unitMin: "min",
-  unitDb: "dB",
-  descSilence: "Silence pause before a sentence is committed (default 1500 ms; at least 250 ms of speech required, guards against noise triggers)",
-  descIdle: "Auto-exit voice mode after idle minutes (default 5; a 30-second countdown warning appears before exit)",
-  descModelHost: "ASR model download source (official source / mirror, or any custom URL)",
-  descAutoSend: "Auto-send once quiet (consecutive segments join into one message; off = draft only; holding Ctrl while speaking sends immediately; in hold mode, releasing sends)",
-  // 批 7N 重做 5/5：clarify that toggling takes effect on next session entry (not the current one).
-  descAutoResume: "Auto-resume voice mode when switching back to the last voice session (default off; takes effect on next session entry \u2014 auto-enters voice mode and restores the last session; when disabled, you must press Ctrl+Shift+V to re-enter)",
-  descSpokenFormat: "Inject spoken-format prompt into voice replies (colloquial, short sentences, no Markdown; default on, live)",
-  descSenseVoice: "Recognition mode: on = accurate mode (SenseVoice finalization with punctuation + ITN; long utterances may take seconds on CPU); off = fast mode (streaming result finalized directly, skips the 228 MB re-transcription model, slightly less accurate)",
-  recognizingSec: "Recognizing\u2026 {sec}s",
-  descToolBeep: "Tool-call beep (default off): beep when the agent is thinking/calling tools; keep off if it annoys you",
-  descSenseITN: "SenseVoice number/date/format normalization (default on; turn off to keep raw spoken form)",
-  descCaptionFontSize: "Caption font size (Small 12 / Standard 14 / Large 18 / X-Large 24 px; default Small matches current behavior)",
-  descCaptionMaxWidth: "Caption width (50vw / 70vw / 90vw; default 70vw; capped at 30vh height so multi-line 24px never overlaps the input box)",
-  captionSizeS: "S",
-  captionSizeM: "M",
-  captionSizeL: "L",
-  captionSizeXL: "XL",
-  captionWidth50: "Narrow",
-  captionWidth70: "Medium",
-  captionWidth90: "Wide",
-  skipReading: "Skip this sentence",
-  captionHistoryOpen: "History ({count})",
-  captionHistoryHide: "Collapse",
-  captionDismiss: "Close captions",
-  tabSwitchFlushedNotice: "Speech before tab switch was finalized into draft",
-  sessionSwitchFlushedNotice: "Speech from previous session saved; restores to draft on return",
-  ttsRetryingNotice: "Retrying read-aloud ({attempt}/{max})\u2026",
-  tabPreemptedNotice: "Voice mode was taken over by another tab",
-  firstUseToggle: "Speak directly \u2014 pauses commit and send; speak or hold the mic to interrupt replies",
-  firstUseHold: "Hold the mic button or Ctrl to speak, release to send; press Esc or slide up to cancel",
-  firstUseHoldMac: "Hold the mic button or \u2303 Control (Ctrl, not \u2318 Command) to speak, release to send; Esc cancels",
-  firstUseOnce: "Speak one request \u2014 it sends after a pause and exits once the reply finishes reading",
-  firstUseWake: 'Say the wake word "{wake}" to start speaking (or say it together with your request)',
-  modeInlineToggle: "Speak directly after entering \u2014 pauses auto-send; hold and release Ctrl while speaking to send now",
-  modeInlineToggleMac: "Speak directly after entering \u2014 pauses auto-send; hold and release \u2303 Control while speaking to send now",
-  modeInlineHold: "Hold the mic directly from idle, or enter voice mode and hold Ctrl to speak, release to send, Esc to cancel",
-  modeInlineHoldMac: "Hold the mic directly from idle, or enter voice mode and hold \u2303 Control (not \u2318 Command) to speak, release to send, Esc to cancel",
-  modeInlineOnce: "Speak one request to auto-send; exits voice mode automatically once the reply finishes reading",
-  bargeInInlineDetect: "Probes native echo cancellation: speak to interrupt when active; switches to hold-to-interrupt on open speakers",
-  bargeInInlineAuto: "Speak directly to interrupt playback (recommended with headphones or in quiet rooms)",
-  bargeInInlineManual: "Best for speakers: speak normally when idle; hold mic or Ctrl during playback to interrupt without echo false triggers",
-  bargeInInlineManualMac: "Best for speakers: speak normally when idle; hold mic or \u2303 Control during playback to interrupt without echo false triggers",
-  shortcutBuiltInNote: "Built-in keys: hold Ctrl to speak in Hold-to-talk (release sends); hold and release Ctrl in Continuous mode to send now; Esc stops playback/cancels, double-Esc exits.",
-  shortcutBuiltInNoteMac: "Built-in keys (Mac): hold \u2303 Control (not \u2318 Command) to speak in Hold-to-talk; hold and release \u2303 Control in Continuous mode to send now; Esc stops/cancels, double-Esc exits.",
-  descBackchannelYield: 'When the user says a short answer like "mm-hmm/right" while the agent is reading aloud, yield automatically (skip the current TTS sentence + drop frames for 1.5s; if the user really wants to speak, the existing hardBreak takes over; off = no yielding, behavior matches before this change). Only triggers in hold-to-talk mode: in continuous-listening mode speech is not recognized during playback (speaking is treated as an interrupt)',
-  // Issue #15 batch 1 / ADR-0012: barge-in speech salvage.
-  descBargeInSalvage: "When you speak to interrupt while the agent is reading aloud, keep what you said from speech onset to break confirmation and merge it into recognition (fixes swallowed break-in speech; off = discard pre-break audio; recommended off only on speakers without echo cancellation)",
-  descAsrReplacements: 'User correction wordlist (JSON array [{from:["misheard"],to:"wanted"}], rewritten after transcription; add/remove and import/export in the settings card. The number after each rule is its hit count since the last apply)',
-  descLlmCorrect: "Before sending, run one LLM pass over the whole transcribed text (typos/homophones/punctuation only, meaning preserved; requires a default model configured in the host \u2014 otherwise the original text is sent as-is). On = one extra correction round trip per message: usually under 1 second, at most ~10 seconds; at most 10 times per minute \u2014 when voice mode is off or the limit is hit, the original text is sent. Failed or abnormal output also falls back to the original text",
-  descYieldMs: "How long (ms) to drop frames after a yield trigger (500-3000, default 1500; within the window the existing hardBreak takes over if the user really wants to speak; auto-resume after the window expires). Hold-to-talk mode only, during playback",
-  descMode: "Interaction mode (toggle: continuous listen + auto-send / hold: press to talk / once: one utterance, then exit after the reply is read aloud)",
-  modeToggle: "Continuous listening",
-  modeHold: "Hold to talk",
-  modeOnce: "One-shot",
-  stopReading: "Stop reading",
-  readAloudLabel: "Read replies",
-  readAloudVoice: "Voice mode",
-  readAloudAlways: "Always",
-  readAloudOff: "Off",
-  descReadAloud: "Voice mode = read replies only in voice mode (default); Always = read every reply in the current session, typed ones included; Off = never read aloud",
-  showCaptionsLabel: "Caption overlay",
-  descShowCaptions: "Show a floating caption of the current sentence while reading aloud",
-  showStatusBarLabel: "Status bar",
-  descShowStatusBar: "Show the voice status bar above the composer (waveform, transcript, timer, notices, exit); when off, state shows only on the mic button",
-  descWakeWord: 'Wake word (default off; e.g. "Hey D"): recognition starts only after you say it, to avoid accidental triggers. You may say it together with your command ("Hey D, check the weather" \u2014 the wake word is stripped and never sent); it must be repeated after each utterance split or barge-in; inactive in hold-to-talk mode (in manual barge-in or when detect falls back to manual, the wake word still works when idle while playback requires holding mic/Ctrl to interrupt). Fault-tolerant matching (homophones / leading fillers); 3-4 characters recommended; not a dedicated KWS engine \u2014 noisy environments may delay or falsely trigger',
-  wakePlaceholder: "e.g. Hey D",
-  settingsCardDesc: "Local recognition, sentence-by-sentence read-aloud, and barge-in; four settings sections, saved automatically.",
-  settingsEffectiveNote: "When settings apply, in four tiers: \u2460 immediately \u2014 engine / voice / rate / Kokoro model precision (immediate when cached, else next download) / spoken format (applies to later replies) / read replies / status bar / caption overlay / interaction mode / auto-send / shortcuts / model mirror (next download attempt); \u2461 next recognition \u2014 finalization re-transcription (SenseVoice) / ITN; \u2462 next utterance \u2014 silence threshold (endpoint; the send wait stays a fixed 1.2s); \u2463 next time you enter voice mode \u2014 interrupt sensitivity / barge-in mode / echo gate / auto-resume / wake word / tool beep / caption font / caption width / backchannel yielding / yield window / barge-in salvage / LLM correction / idle timeout. Items that take effect next time you enter voice mode are listed at the top of this card with their current effective values.",
-  effectivePending: "{count} change(s) will apply next time you enter voice mode: {items}",
-  valueOn: "On",
-  valueOff: "Off",
-  valueQuoted: '"{value}"',
-  effectiveItem: "{label} (currently effective: {value})",
-  effectiveItemSep: ", ",
-  configUnavailable: "Configuration unavailable",
-  telUtteranceEnd: "end",
-  telEndpoint: "endpoint",
-  telSubmitted: "submit",
-  telFinalReady: "final ready",
-  telFirstTokenLabel: "1st token",
-  telFirstSentence: "1st sentence",
-  telFirstChunk: "1st chunk",
-  telFirstPlayed: "1st audio",
-  modelsTitle: "Voice models",
-  modelsDisabled: "off (enable in settings)",
-  modelStreamingAsr: "Streaming ASR",
-  modelVad: "Endpoint VAD",
-  modelSense: "Finalize",
-  modelsReady: "Ready",
-  modelsDownloading: "{file} {percent}%",
-  modelsFail: "Download failed (auto-retry in {sec}s)",
-  modelsMissing: "not downloaded",
-  modelsRetry: "Retry",
-  modelsRetrying: "Retrying\u2026",
-  modelsRetryHint: "Click to retry now after switching mirror or a failure",
-  modelsHint: "Live download state; failures auto-backoff 60s. After switching the mirror, click Retry to take effect immediately; npm run prefetch pre-downloads.",
-  modelActionFailed: "Action did not take effect: the host rejected it (retry later or check host logs)",
-  engineLoading: "loading\u2026",
-  engineReady: "ready",
-  engineError: "failed",
-  errKokoroNeedsNode: "Local Kokoro cannot run directly inside the official desktop app (Electron): install Node.js >= 18 on PATH (or set DSHVM_NODE to its path), or switch the read-aloud engine to Edge / local VITS.",
-  ttsModelsMissing: "local models missing",
-  ttsDownload: "Download",
-  ttsDelete: "Delete",
-  ttsDownloading: "Downloading\u2026",
-  ttsDeleting: "Deleting\u2026",
-  ttsDownloadHint: "Download this engine's local model; becomes ready immediately after",
-  dataFlowHint: "Data flow: ASR recognition (zipformer2+SenseVoice) is always local; TTS playback depends on engine (edge=Microsoft cloud, openai/mimo=third-party cloud, vits/kokoro=local)",
-  ttsDeleteHint: "Delete local models (frees space; auto re-downloads on next use)",
-  kokoroModelInt8: "int8 (default)",
-  kokoroModelFp32: "fp32 (better quality)",
-  descKokoroModel: "Kokoro model precision: int8 is smaller/faster (CPU server or low bandwidth; default); fp32 sounds better but ~311MB and slower (GPU or large memory). Both share the same 103 voices; switches live.",
-  secRead: "Reading & voice",
-  secInterrupt: "Interrupt & silence",
-  secInteraction: "Interaction",
-  secRecognition: "Recognition & speech",
-  secModel: "Model & mirror",
-  telTotal: "total",
-  // 字段标题（Row 标题）：settings-form 经 tr(`${name}Label`) 取值，zh/en 均为正式文案。
-  senseITNLabel: "Inverse text normalization",
-  captionFontSizeLabel: "Caption size",
-  captionMaxWidthLabel: "Caption width",
-  backchannelYieldLabel: "Short-reply yielding",
-  // Issue #15 batch 1 / ADR-0012: barge-in speech salvage (row title key).
-  bargeInSalvageLabel: "Barge-in speech salvage",
-  llmCorrectLabel: "LLM correction",
-  // Yield window (row title key).
-  yieldMsLabel: "Yield window",
-  // 批 G 任务 2：空闲预警 + 退出提示文案。
-  idleWarn30s: "Auto-exit in 30 seconds (adjustable in settings)",
-  idleTimeoutQuit: "Idle timeout \u2014 voice mode auto-exited (adjustable in settings)",
-  // 批 G 任务 1：Number 校验红框 + clamp 提示。
-  numberInvalid: "Invalid number",
-  numberClamped: "Auto-clamped to {value}",
-  // 批 H 任务 4：autoResume 关 + 切回上次语音会话时的引导提示（5s 后自动清）。
-  // 批 7N 重做 2/5：明确「自动恢复」=「自动进入语音模式 + 恢复上次会话」。
-  autoResumeHint: '"Auto-resume" = when enabled, switching back to your last voice session auto-enters voice mode and restores the session; when disabled, press Ctrl+Shift+V to re-enter',
-  // —— i18n completion (field labels / voice descriptors / error-code copy / preview categories) ——
-  ttsEngineLabel: "Read-aloud engine",
-  kokoroModelLabel: "Kokoro model precision",
-  voiceLabel: "Voice",
-  rateLabel: "Speed",
-  interruptLevelLabel: "Interrupt sensitivity",
-  bargeInModeLabel: "Interrupt mode",
-  echoGateDbLabel: "Echo gate",
-  modeLabel: "Interaction mode",
-  shortcutLabel: "Enter / exit voice mode (app-wide)",
-  wakeWordLabel: "Wake word",
-  toolBeepLabel: "Tool-call beep",
-  autoSendLabel: "Auto-send",
-  autoResumeLabel: "Auto-resume",
-  senseVoiceLabel: "Re-transcribe on finalize",
-  spokenFormatLabel: "Spoken-style prompt",
-  silenceMsLabel: "Silence pause",
-  idleTimeoutMinutesLabel: "Idle timeout",
-  modelHostLabel: "Model mirror",
-  genderFemale: "Female",
-  genderMale: "Male",
-  genderNeutral: "Neutral",
-  accentMandarin: "Mandarin",
-  accentNortheast: "Northeastern",
-  accentShaanxi: "Shaanxi",
-  accentCantonese: "Cantonese",
-  accentTaiwan: "Taiwanese Mandarin",
-  accentEnglish: "English",
-  styleDeep: "Deep",
-  styleRich: "Rich",
-  styleClear: "Clear",
-  styleMagnetic: "Magnetic",
-  voiceKokoroPopularMale: "Popular male",
-  voiceKokoroChineseFemale: "Chinese female",
-  voiceKokoroMale: "Male",
-  voiceKokoroFemale: "Female",
-  voiceKokoroGeneric: "Voice",
-  hostOfficial: "Official",
-  hostMirror: "Mirror (CN)",
-  engineBadgeCloud: "ASR local \xB7 TTS cloud",
-  engineBadgeRemote: "ASR local \xB7 TTS on your configured server",
-  engineBadgeLocal: "ASR local \xB7 TTS local",
-  errRateLimited: "Too many requests \u2014 try again shortly",
-  errUnknownSession: "Voice session expired \u2014 re-enter voice mode",
-  errForbidden: "Request denied (local access only, or origin mismatch)",
-  errBadRequest: "Invalid request",
-  errMethodNotAllowed: "Request method not allowed",
-  errEngineNotActive: "That read-aloud engine is not active",
-  errModelDownload: "Model download failed \u2014 check your network",
-  errTooManyStreams: "Too many voice connections \u2014 close other voice tabs and retry",
-  errTooLarge: "Request too large",
-  errInternal: "Server error \u2014 please retry shortly",
-  previewNetwork: "Preview failed: network unreachable (Edge cloud needs the Microsoft speech service) \u2014 check your network or proxy",
-  previewEngine: "Preview failed: engine not ready (local model downloading, init failed, or worker crashed) \u2014 retry later or check TTS status in settings",
-  previewText: "Preview failed: the engine produced empty audio (voice and language may not match) \u2014 pick another voice",
-  voiceHintChineseVoice: "Note: this is a Chinese voice. For English replies, pick an English voice (en-\u2026) from the list.",
-  voiceHintEnglishVoice: "Note: this is an English voice and reads Chinese replies poorly. For Chinese conversations, pick a Chinese voice (zh-\u2026)."
-};
-
 // src/llm-correct.ts
 async function correctText(ctx, text, lang) {
   const trimmed = String(text ?? "").trim();
@@ -4113,119 +4696,96 @@ function resolveOnlineTts(overrides, config) {
 
 // src/tts-openai.ts
 var MIME = { mp3: "audio/mpeg", wav: "audio/wav" };
-var MAX_AUDIO_BYTES2 = 16 * 1024 * 1024;
-var MAX_ERROR_BYTES2 = 8 * 1024;
-async function readResponseBytes(res, maxBytes, truncate) {
-  const lenHeader = Number(res.headers.get("content-length") ?? 0);
-  if (!truncate && Number.isFinite(lenHeader) && lenHeader > maxBytes) {
-    await res.body?.cancel().catch(() => void 0);
-    throw new OpenAiTtsError("openai_too_large", `audio response exceeds ${maxBytes} bytes`);
-  }
-  if (res.body && typeof res.body.getReader === "function") {
-    const reader = res.body.getReader();
-    const chunks = [];
-    let total = 0;
-    try {
-      for (; ; ) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value || value.byteLength === 0) continue;
-        if (total + value.byteLength > maxBytes) {
-          if (truncate) {
-            const take = maxBytes - total;
-            if (take > 0) chunks.push(value.subarray(0, take));
-            await reader.cancel().catch(() => void 0);
-            break;
-          }
-          await reader.cancel().catch(() => void 0);
-          throw new OpenAiTtsError("openai_too_large", `audio response exceeds ${maxBytes} bytes`);
-        }
-        chunks.push(value);
-        total += value.byteLength;
-      }
-    } finally {
-      reader.releaseLock();
-    }
-    return Buffer.concat(chunks);
-  }
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > maxBytes) {
-    if (truncate) return buf.subarray(0, maxBytes);
-    throw new OpenAiTtsError("openai_too_large", `audio response exceeds ${maxBytes} bytes`);
-  }
-  return buf;
-}
-var OpenAiTtsError = class extends Error {
+var MAX_ERROR_MESSAGE_CHARS = 240;
+var RemoteTtsError = class extends Error {
   code;
-  constructor(code, message) {
+  constructor(name2, code, message) {
     super(message);
-    this.name = "OpenAiTtsError";
+    this.name = name2;
     this.code = code;
   }
 };
-function speechUrl(baseUrl) {
-  const url = new URL(baseUrl.trim());
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new OpenAiTtsError("openai_bad_url", "baseUrl must be http(s)");
+var OpenAiTtsError = class extends RemoteTtsError {
+  constructor(code, message) {
+    super("OpenAiTtsError", code, message);
   }
-  if (url.username || url.password) {
-    throw new OpenAiTtsError("openai_bad_url", "baseUrl must not include credentials");
+};
+function resolveTtsEndpointUrl(baseUrl, suffix, makeError) {
+  try {
+    if (suffix === "/audio/speech") return resolveSpeechEndpointUrl(baseUrl);
+    const url = validateEndpointUrl(baseUrl);
+    const noSlash = url.pathname.replace(/\/+$/, "");
+    const base = noSlash.endsWith(suffix) ? noSlash.slice(0, -suffix.length) : noSlash;
+    url.pathname = `${base}${suffix}`;
+    return url.toString();
+  } catch (e) {
+    throw makeError(e instanceof Error ? e.message : String(e));
   }
-  const noSlash = url.pathname.replace(/\/+$/, "");
-  const base = noSlash.endsWith("/audio/speech") ? noSlash.slice(0, -"/audio/speech".length) : noSlash;
-  url.pathname = `${base}/audio/speech`;
-  return url.toString();
 }
-var OpenAiTtsEngine = class {
-  voice;
-  rate;
+function speechUrl(baseUrl) {
+  return resolveTtsEndpointUrl(baseUrl, "/audio/speech", (message) => new OpenAiTtsError("openai_bad_url", message));
+}
+function abortError() {
+  const err = new Error("aborted");
+  err.name = "AbortError";
+  return err;
+}
+var RemoteTtsEngineBase = class {
+  kind;
   url;
   configError;
-  format;
+  apiKey;
   timeoutMs;
   cooldownMs;
   fetchImpl;
   now;
+  fallbackVoice;
+  makeError;
+  voice;
+  rate;
+  lastMime;
+  fallbackFactory;
   fallbackEngine = null;
   inflight = /* @__PURE__ */ new Set();
   closed = false;
   downUntil = 0;
   lastError;
-  lastMime;
-  options;
-  constructor(options) {
-    this.options = options;
-    let url = null;
-    try {
-      if (!options.baseUrl.trim() || !options.model.trim()) throw new OpenAiTtsError("openai_not_configured", "openaiTts.baseUrl and openaiTts.model are required");
-      url = speechUrl(options.baseUrl);
-    } catch (e) {
-      this.configError = e instanceof OpenAiTtsError ? e : new OpenAiTtsError("openai_bad_url", String(e));
-    }
-    this.url = url;
-    this.lastError = this.configError;
-    this.voice = options.voice;
-    this.format = options.responseFormat ?? "mp3";
-    this.timeoutMs = options.timeoutMs ?? 8e3;
-    this.cooldownMs = options.cooldownMs ?? 3e4;
-    this.fetchImpl = options.fetchImpl ?? fetch;
-    this.now = options.now ?? Date.now;
-    this.lastMime = MIME[this.format];
+  constructor(init) {
+    this.kind = init.kind;
+    this.url = init.url;
+    this.configError = init.configError;
+    this.apiKey = init.apiKey ?? "";
+    this.timeoutMs = init.timeoutMs;
+    this.cooldownMs = init.cooldownMs;
+    this.fetchImpl = init.fetchImpl;
+    this.now = init.now;
+    this.fallbackFactory = init.fallback;
+    this.fallbackVoice = init.fallbackVoice;
+    this.makeError = init.makeError;
+    this.voice = init.voice;
+    this.lastMime = init.initialMime;
+    this.lastError = init.configError;
   }
   /** 最近一次成功合成所用格式（远程或回退引擎的 MIME 可能不同；并发请用 synthesizeWithMime）。 */
   get mime() {
     return this.lastMime;
   }
   updateVoice(voice, rate) {
-    this.voice = voice.trim() || this.options.voice;
+    this.voice = voice.trim() || this.fallbackVoice;
     if (rate !== void 0 && Number.isFinite(rate)) this.rate = rate;
+  }
+  resolveVoice(options) {
+    return (options.voice || this.voice || "").trim();
+  }
+  resolveRate(options) {
+    return options.rate ?? this.rate;
   }
   async synthesize(text, options = {}) {
     return (await this.synthesizeWithMime(text, options)).buf;
   }
   /** 合成并**随结果返回**本句专属 MIME（B6：不从共享 this.lastMime 事后回读，并发异构容器不串味）。 */
   async synthesizeWithMime(text, options = {}) {
-    if (this.closed) throw new OpenAiTtsError("openai_closed", "remote TTS engine closed");
+    if (this.closed) throw this.makeError("closed", "remote TTS engine closed");
     const input = stripEmotionTags(text).replace(/\s+/g, " ").trim();
     if (input === "") return { buf: Buffer.alloc(0), mime: this.lastMime };
     if (this.now() >= this.downUntil) {
@@ -4234,32 +4794,21 @@ var OpenAiTtsEngine = class {
         this.lastError = void 0;
         return res;
       } catch (e) {
-        if (this.closed) throw new OpenAiTtsError("openai_closed", "remote TTS engine closed");
-        if (e.name === "AbortError" && !(e instanceof OpenAiTtsError)) throw e;
-        const err = e instanceof OpenAiTtsError ? e : new OpenAiTtsError("openai_unreachable", String(e));
+        if (this.closed) throw this.makeError("closed", "remote TTS engine closed");
+        if (e.name === "AbortError" && !(e instanceof RemoteTtsError)) throw e;
+        const err = e instanceof RemoteTtsError ? e : this.makeError("unreachable", String(e));
         this.lastError = err;
         this.downUntil = this.now() + this.cooldownMs;
-        if (!this.options.fallback) throw err;
+        if (!this.fallbackFactory) throw err;
         console.warn(`[dsh-voice-mode] remote TTS failed, using the local fallback for ${this.cooldownMs} ms: ${redactSecrets(err)}`);
       }
     }
-    if (this.closed) throw new OpenAiTtsError("openai_closed", "remote TTS engine closed");
+    if (this.closed) throw this.makeError("closed", "remote TTS engine closed");
     return this.viaFallback(text, options);
   }
   async remote(input, options) {
-    if (this.url === null) throw this.configError;
-    const body = {
-      model: this.options.model,
-      input,
-      response_format: this.format
-    };
-    const voice = (options.voice || this.voice || "").trim();
-    if (voice) body.voice = voice;
-    const rate = options.rate ?? this.rate;
-    if (rate !== void 0 && rate > 0 && rate !== 1) body.speed = rate;
-    if (this.options.instructions) body.instructions = this.options.instructions;
-    const headers = { "content-type": "application/json" };
-    if (this.options.apiKey) headers.authorization = `Bearer ${this.options.apiKey}`;
+    if (this.url === null) throw this.configError ?? this.makeError("bad_url", "remote TTS endpoint is not configured");
+    const { headers, body } = this.buildRequest(input, options);
     const ac = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -4276,30 +4825,15 @@ var OpenAiTtsEngine = class {
         redirect: "error"
       });
       if (!res.ok) {
-        const rawErr = await readResponseBytes(res, MAX_ERROR_BYTES2, true).then((b) => b.toString("utf8"), () => "");
-        const detail = redactBodySnippet(rawErr);
-        throw new OpenAiTtsError("openai_http_error", `HTTP ${res.status}${detail ? `: ${detail}` : ""}`);
+        const detail = await readRedactedHttpErrorMessage(res, MAX_TTS_ERROR_BYTES, MAX_ERROR_MESSAGE_CHARS, ac.signal);
+        throw this.makeError("http_error", detail);
       }
-      const ctype = (res.headers.get("content-type") ?? "").toLowerCase();
-      const buf = await readResponseBytes(res, MAX_AUDIO_BYTES2, false);
-      if (buf.length === 0) throw new OpenAiTtsError("openai_empty_audio", "empty audio");
-      const sniffed = sniffAudioMime2(buf, "");
-      let mime;
-      if (sniffed) {
-        mime = sniffed;
-      } else if (ctype.startsWith("audio/")) {
-        const head = buf.subarray(0, 64).toString("utf8").trimStart();
-        if (head.startsWith("<") || head.startsWith("{") || head.startsWith("[")) {
-          throw new OpenAiTtsError("openai_bad_payload", "audio content-type but textual body");
-        }
-        mime = ctype.split(";")[0].trim();
-      } else {
-        throw new OpenAiTtsError("openai_bad_payload", `non-audio response (content-type: ${ctype || "none"})`);
-      }
-      this.lastMime = mime;
-      return { buf, mime };
+      const out = await this.parseResponse(res, ac.signal);
+      this.lastMime = out.mime;
+      return out;
     } catch (e) {
-      if (timedOut) throw new OpenAiTtsError("openai_timeout", `no audio within ${this.timeoutMs} ms`);
+      if (timedOut) throw this.makeError("timeout", `no audio within ${this.timeoutMs} ms`);
+      if (ac.signal.aborted) throw abortError();
       throw e;
     } finally {
       clearTimeout(timer);
@@ -4307,11 +4841,11 @@ var OpenAiTtsEngine = class {
     }
   }
   async viaFallback(text, options) {
-    if (this.closed) throw new OpenAiTtsError("openai_closed", "remote TTS engine closed");
-    if (!this.options.fallback) {
-      throw this.lastError ?? new OpenAiTtsError("openai_unreachable", "remote TTS unavailable");
+    if (this.closed) throw this.makeError("closed", "remote TTS engine closed");
+    if (!this.fallbackFactory) {
+      throw this.lastError ?? this.makeError("unreachable", "remote TTS unavailable");
     }
-    this.fallbackEngine ??= this.options.fallback();
+    this.fallbackEngine ??= this.fallbackFactory();
     const fb = this.fallbackEngine;
     const rateOpt = { rate: options.rate ?? this.rate };
     const res = fb.synthesizeWithMime ? await fb.synthesizeWithMime(text, rateOpt) : { buf: await fb.synthesize(text, rateOpt), mime: fb.mime };
@@ -4325,16 +4859,17 @@ var OpenAiTtsEngine = class {
   }
   status() {
     const fallingBack = this.now() < this.downUntil;
+    const err = this.lastError ?? this.configError;
     return {
-      engine: "openai",
-      // 未配置（baseUrl/model 缺失）即非就绪：ready 与 error 必须一致，
-      // 不得出现 ready=true 却带 openai_not_configured 的矛盾态。
+      engine: this.kind,
+      // 未配置（baseUrl/model/key 缺失）即非就绪：ready 与 error 必须一致，
+      // 不得出现 ready=true 却带 *_not_configured 的矛盾态。
       ready: !fallingBack && !this.configError,
       loading: false,
-      error: this.lastError?.message,
-      errorCode: this.lastError?.code,
+      error: err?.message,
+      errorCode: err?.code,
       // 2026-11-20 UX：只回布尔——状态卡据此提示「缺 API Key」，绝不回传 key。
-      keyPresent: Boolean(this.options.apiKey && this.options.apiKey.trim().length > 0)
+      keyPresent: Boolean(this.apiKey && this.apiKey.trim().length > 0)
     };
   }
   async close() {
@@ -4345,69 +4880,81 @@ var OpenAiTtsEngine = class {
     await fb?.close();
   }
 };
-function presetRequiresKey(presetId) {
-  if (!presetId) return false;
-  if (!Object.prototype.hasOwnProperty.call(OPENAI_PRESETS, presetId)) return false;
-  return !presetId.startsWith("selfhosted-");
-}
-var SILICONFLOW_SYSTEM_VOICES2 = ["alex", "benjamin", "charles", "david", "anna", "bella", "claire", "diana"];
-var OPENAI_API_VOICES2 = ["alloy", "ash", "ballad", "coral", "echo", "fable", "marin", "cedar", "nova", "onyx", "sage", "shimmer"];
-var OPENAI_PRESETS = {
-  "siliconflow-cosyvoice2": {
-    baseUrl: "https://api.siliconflow.cn/v1",
-    model: "FunAudioLLM/CosyVoice2-0.5B",
-    voice: "FunAudioLLM/CosyVoice2-0.5B:alex",
-    voices: SILICONFLOW_SYSTEM_VOICES2.map((v) => `FunAudioLLM/CosyVoice2-0.5B:${v}`)
-  },
-  "siliconflow-fish": {
-    baseUrl: "https://api.siliconflow.cn/v1",
-    model: "fishaudio/fish-speech-1.5",
-    voice: "fishaudio/fish-speech-1.5:anna",
-    voices: SILICONFLOW_SYSTEM_VOICES2.map((v) => `fishaudio/fish-speech-1.5:${v}`)
-  },
-  // OpenRouter 官方 TTS 文档（2026-05-01 公告）：POST /api/v1/audio/speech，
-  // 示例模型 slug 为带日期的 `openai/gpt-4o-mini-tts-2025-12-15`、voice `alloy`、response_format mp3。
-  // OpenRouter 透传 OpenAI 语音名，故沿用 OpenAI 全量音色表。
-  "openrouter-openai": {
-    baseUrl: "https://openrouter.ai/api/v1",
-    model: "openai/gpt-4o-mini-tts-2025-12-15",
-    voice: "alloy",
-    voices: [...OPENAI_API_VOICES2]
-  },
-  // OpenAI 官方（docs: /v1/audio/speech，模型 gpt-4o-mini-tts，官方推荐 marin/cedar 音质最佳）。
-  "openai-official": {
-    baseUrl: "https://api.openai.com/v1",
-    model: "gpt-4o-mini-tts",
-    voice: "marin",
-    voices: [...OPENAI_API_VOICES2]
-  },
-  // 自建示例（本机地址为占位；无鉴权时 key 留空即可）：
-  //   Kokoro-FastAPI / LocalAI 的 OpenAI 兼容面，Kokoro 音色名取自本插件本地目录（zf_xiaobei 等）。
-  //   仅收录命名中文音色（与本地 Kokoro 一致）；其余 100+ 数字 sid 音色走「自定义手输」。
-  "selfhosted-kokoro": {
-    baseUrl: "http://127.0.0.1:8880/v1",
-    model: "kokoro",
-    voice: "zf_xiaobei",
-    voices: ["zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi"]
-  },
-  // Groq 官方 API Reference「Create speech」：POST /openai/v1/audio/speech（base 为
-  // https://api.groq.com/openai/v1），模型 playai-tts，音色列表形如 Fritz-PlayAI。
-  // 注意（2026-11-20 核实）：上游已有仓库把 playai-tts 标记为 decommissioned 并迁移到 Orpheus；
-  // 此处仅保留文档示例音色 + 自定义手输，若 Groq 下线该模型，用户切 Orpheus 端点手填即可。
-  "groq-playai": {
-    baseUrl: "https://api.groq.com/openai/v1",
-    model: "playai-tts",
-    voice: "Fritz-PlayAI",
-    voices: ["Fritz-PlayAI"]
-  },
-  //   vLLM-Omni（ADR-0013 实测过 VoxCPM2 / Qwen3-TTS 部署）。音色名取决于部署的模型，保留默认 + 手输。
-  "selfhosted-vllm": {
-    baseUrl: "http://127.0.0.1:8000/v1",
-    model: "tts-1",
-    voice: "default",
-    voices: ["default"]
+var OpenAiTtsEngine = class extends RemoteTtsEngineBase {
+  options;
+  constructor(options) {
+    let url = null;
+    let configError;
+    try {
+      if (!options.baseUrl.trim() || !options.model.trim()) throw new OpenAiTtsError("openai_not_configured", "openaiTts.baseUrl and openaiTts.model are required");
+      url = speechUrl(options.baseUrl);
+    } catch (e) {
+      configError = e instanceof OpenAiTtsError ? e : new OpenAiTtsError("openai_bad_url", String(e));
+    }
+    const format = options.responseFormat ?? "mp3";
+    super({
+      kind: "openai",
+      url,
+      configError,
+      voice: options.voice,
+      fallbackVoice: options.voice,
+      apiKey: options.apiKey,
+      timeoutMs: options.timeoutMs ?? 8e3,
+      cooldownMs: options.cooldownMs ?? 3e4,
+      fallback: options.fallback,
+      fetchImpl: options.fetchImpl ?? fetch,
+      now: options.now ?? Date.now,
+      initialMime: MIME[format],
+      makeError: (suffix, message) => new OpenAiTtsError(`openai_${suffix}`, message)
+    });
+    this.options = options;
+  }
+  buildRequest(input, options) {
+    const body = {
+      model: this.options.model,
+      input,
+      response_format: this.options.responseFormat ?? "mp3"
+    };
+    const voice = this.resolveVoice(options);
+    if (voice) body.voice = voice;
+    const rate = this.resolveRate(options);
+    if (rate !== void 0 && rate > 0 && rate !== 1) body.speed = rate;
+    if (this.options.instructions) body.instructions = this.options.instructions;
+    const headers = { "content-type": "application/json" };
+    if (this.apiKey) headers.authorization = `Bearer ${this.apiKey}`;
+    return { headers, body };
+  }
+  async parseResponse(res, signal) {
+    const ctype = (res.headers.get("content-type") ?? "").toLowerCase();
+    const buf = Buffer.from(
+      await readBoundedStreamBytes(
+        res,
+        MAX_AUDIO_BYTES,
+        signal,
+        () => this.makeError("too_large", `audio response exceeds ${MAX_AUDIO_BYTES} bytes`)
+      )
+    );
+    if (buf.length === 0) throw this.makeError("empty_audio", "empty audio");
+    const sniffed = sniffAudioMime2(buf, "");
+    let mime;
+    if (sniffed) {
+      mime = sniffed;
+    } else if (ctype.startsWith("audio/")) {
+      const head = buf.subarray(0, 64).toString("utf8").trimStart();
+      if (head.startsWith("<") || head.startsWith("{") || head.startsWith("[")) {
+        throw this.makeError("bad_payload", "audio content-type but textual body");
+      }
+      mime = ctype.split(";")[0].trim();
+    } else {
+      throw this.makeError("bad_payload", `non-audio response (content-type: ${ctype || "none"})`);
+    }
+    this.lastMime = mime;
+    return { buf, mime };
   }
 };
+function presetRequiresKey(presetId) {
+  return ttsPresetRequiresKey(presetId);
+}
 
 // src/engine-rebuild.ts
 function stableApiKeys(m) {
@@ -4517,27 +5064,6 @@ function buildSettingsGetView(vset, config) {
   );
 }
 
-// src/engine-kind.ts
-var TTS_ENGINE_KINDS2 = ["vits", "kokoro", "edge", "openai", "mimo"];
-var DSH_TO_CORE_TTS = {
-  vits: "vits-wasm",
-  kokoro: "kokoro-daemon",
-  openai: "openai-compat",
-  mimo: "mimo"
-};
-function toCoreTtsKind(value) {
-  return typeof value === "string" && Object.hasOwn(DSH_TO_CORE_TTS, value) ? DSH_TO_CORE_TTS[value] : void 0;
-}
-function asTtsEngineKind2(value) {
-  return TTS_ENGINE_KINDS2.includes(value) ? value : "vits";
-}
-function isLocalEngine(value) {
-  return isLocalTtsEngine(toCoreTtsKind(value));
-}
-function usesBilingualSample2(value) {
-  return usesBilingualSample(toCoreTtsKind(value));
-}
-
 // src/prompts.ts
 var ZH = "\u3010\u8BED\u97F3\u6A21\u5F0F\u3011\u5F53\u524D\u56DE\u590D\u4F1A\u88AB\u8BED\u97F3\u6717\u8BFB\uFF0C\u8BF7\u59CB\u7EC8\u7528\u7528\u6237\u6240\u7528\u8BED\u8A00\u3001\u4EE5\u53E3\u8BED\u5316\u7684\u77ED\u53E5\u76F4\u63A5\u56DE\u7B54\uFF0C\u50CF\u9762\u5BF9\u9762\u804A\u5929\u4E00\u6837\u81EA\u7136\uFF0C\u907F\u514D\u4E66\u9762\u8BED\u548C\u957F\u96BE\u53E5\u3002\u4E0D\u8981\u4F7F\u7528\u4EFB\u4F55 Markdown \u6216\u6392\u7248\u7B26\u53F7\uFF08\u661F\u53F7\u3001\u4E0B\u5212\u7EBF\u3001\u53CD\u5F15\u53F7\u3001\u4E95\u53F7\u3001\u5217\u8868\u4E0E\u8868\u683C\u6807\u8BB0\u3001\u4EE3\u7801\u5757\u7B49\uFF09\u3002\u9700\u8981\u5206\u70B9\u8BF4\u660E\u65F6\u7528\u300C\u7B2C\u4E00\u3001\u7B2C\u4E8C\u300D\u6216\u8FDE\u8D2F\u7684\u77ED\u53E5\u8868\u8FBE\uFF1B\u9664\u975E\u7528\u6237\u660E\u786E\u8981\u6C42\uFF0C\u4E0D\u8981\u8F93\u51FA\u4EE3\u7801\u7247\u6BB5\u3001\u5B8C\u6574 URL \u6216\u5197\u957F\u5B9A\u4E49\uFF0C\u7528\u4E00\u4E24\u53E5\u8BDD\u6982\u62EC\u542B\u4E49\u5373\u53EF\u3002\u56DE\u7B54\u7B80\u6D01\u76F4\u63A5\uFF0C\u4E0D\u8981\u91CD\u590D\u548C\u5BD2\u6684\u3002\u5982\u679C\u7528\u6237\u5728\u4F60\u6717\u8BFB\u65F6\u63D2\u8BDD\uFF08\u54EA\u6015\u53EA\u662F\u300C\u55EF/\u5BF9\u300D\u8FD9\u6837\u7684\u77ED\u5E94\u7B54\uFF09\uFF0C\u7ACB\u5373\u505C\u6B62\u5F53\u524D\u53E5\uFF0C\u628A\u8BDD\u8F6E\u8BA9\u7ED9\u7528\u6237\uFF1B\u56DE\u7B54\u540E\u7559\u51FA\u505C\u987F\uFF0C\u4E0D\u8981\u8FDE\u95EE\u4E24\u4E2A\u95EE\u9898\uFF1B\u7528\u6237\u6C89\u9ED8\u65F6\u4E0D\u8981\u4E3B\u52A8\u627E\u65B0\u8BDD\u9898\u3002";
 var EN = '[Voice mode] Your reply will be read aloud. Always answer in the language the user is using, in short conversational sentences, directly and naturally, as if talking face to face; avoid written-style phrasing and long, complex sentences. Do not use any Markdown or formatting symbols (asterisks, underscores, backticks, hash signs, list or table markup, code blocks, etc.). When you need to list points, say them as "first, second" or as connected short sentences; unless the user explicitly asks, do not output code snippets, full URLs or lengthy definitions \u2014 summarize the meaning in a sentence or two. Keep answers concise and direct; no repetition or pleasantries. If the user interrupts while you are being read aloud (even with a short acknowledgment like "uh-huh" or "yeah"), stop the current sentence immediately and yield the turn; leave a pause after answering and never ask two questions in a row; when the user is silent, do not bring up a new topic on your own.';
@@ -4575,166 +5101,60 @@ var MIME2 = {
   wav: "audio/wav",
   mp3: "audio/mpeg"
 };
-var MAX_JSON_BYTES = 24 * 1024 * 1024;
-var MAX_ERROR_BYTES3 = 8 * 1024;
-async function readMimoBytes(res, maxBytes, truncate) {
-  const lenHeader = Number(res.headers.get("content-length") ?? 0);
-  if (!truncate && Number.isFinite(lenHeader) && lenHeader > maxBytes) {
-    await res.body?.cancel().catch(() => void 0);
-    throw new MimoTtsError("mimo_too_large", `response exceeds ${maxBytes} bytes`);
-  }
-  if (res.body && typeof res.body.getReader === "function") {
-    const reader = res.body.getReader();
-    const chunks = [];
-    let total = 0;
-    try {
-      for (; ; ) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value || value.byteLength === 0) continue;
-        if (total + value.byteLength > maxBytes) {
-          if (truncate) {
-            const take = maxBytes - total;
-            if (take > 0) chunks.push(value.subarray(0, take));
-            await reader.cancel().catch(() => void 0);
-            break;
-          }
-          await reader.cancel().catch(() => void 0);
-          throw new MimoTtsError("mimo_too_large", `response exceeds ${maxBytes} bytes`);
-        }
-        chunks.push(value);
-        total += value.byteLength;
-      }
-    } finally {
-      reader.releaseLock();
-    }
-    return Buffer.concat(chunks);
-  }
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > maxBytes) {
-    if (truncate) return buf.subarray(0, maxBytes);
-    throw new MimoTtsError("mimo_too_large", `response exceeds ${maxBytes} bytes`);
-  }
-  return buf;
-}
-var MimoTtsError = class extends Error {
-  code;
+var MimoTtsError = class extends RemoteTtsError {
   constructor(code, message) {
-    super(message);
-    this.name = "MimoTtsError";
-    this.code = code;
+    super("MimoTtsError", code, message);
   }
 };
-var MIMO_DEFAULT_BASE_URL2 = "https://api.xiaomimimo.com/v1";
-var MIMO_DEFAULT_MODEL2 = "mimo-v2.5-tts";
-var MIMO_DEFAULT_VOICE2 = "mimo_default";
 function mimoChatUrl(baseUrl) {
-  const url = new URL(baseUrl.trim());
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new MimoTtsError("mimo_bad_url", "baseUrl must be http(s)");
-  }
-  if (url.username || url.password) {
-    throw new MimoTtsError("mimo_bad_url", "baseUrl must not include credentials");
-  }
-  const suffix = "/chat/completions";
-  const noSlash = url.pathname.replace(/\/+$/, "");
-  const base = noSlash.endsWith(suffix) ? noSlash.slice(0, -suffix.length) : noSlash;
-  url.pathname = `${base}${suffix}`;
-  return url.toString();
+  return resolveTtsEndpointUrl(baseUrl, "/chat/completions", (message) => new MimoTtsError("mimo_bad_url", message));
 }
 function extractMimoAudio(body) {
-  if (typeof body !== "object" || body === null) return null;
-  const choices = body.choices;
-  if (!Array.isArray(choices) || choices.length === 0) return null;
-  const message = choices[0].message;
-  if (typeof message !== "object" || message === null) return null;
-  const audio = message.audio;
-  if (typeof audio !== "object" || audio === null) return null;
-  const data = audio.data;
-  return typeof data === "string" && data.length > 0 ? data : null;
+  const root = typeof body === "object" && body !== null ? body : null;
+  if (!Array.isArray(root?.choices) || root.choices.length === 0) return null;
+  const first = root.choices[0];
+  const data = first?.message?.audio?.data;
+  return typeof data === "string" && data.trim().length > 0 ? data : null;
 }
-function decodeBase64Audio(data) {
-  const raw = data.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
-  if (raw.length === 0 || raw.length % 4 === 1) {
+function decodeMimoAudio(data) {
+  try {
+    return Buffer.from(decodeBase64Strict(data));
+  } catch {
     throw new MimoTtsError("mimo_bad_audio", "audio payload is not valid base64");
   }
-  const padLen = raw.length % 4 === 0 ? 0 : 4 - raw.length % 4;
-  const clean = padLen > 0 ? raw + "=".repeat(padLen) : raw;
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) {
-    throw new MimoTtsError("mimo_bad_audio", "audio payload is not valid base64");
-  }
-  return Buffer.from(clean, "base64");
 }
-var MimoTtsEngine2 = class {
-  voice;
-  rate;
-  url;
-  configError;
-  format;
-  timeoutMs;
-  cooldownMs;
-  fetchImpl;
-  now;
-  fallbackEngine = null;
-  inflight = /* @__PURE__ */ new Set();
-  closed = false;
-  downUntil = 0;
-  lastError;
-  lastMime;
+var MimoTtsEngine2 = class extends RemoteTtsEngineBase {
   options;
   constructor(options) {
-    this.options = options;
     let url = null;
+    let configError;
     try {
       if (!options.apiKey?.trim()) {
         throw new MimoTtsError("mimo_not_configured", "mimo apiKey is not configured");
       }
-      url = mimoChatUrl(options.baseUrl?.trim() || MIMO_DEFAULT_BASE_URL2);
+      url = mimoChatUrl(options.baseUrl?.trim() || MIMO_DEFAULT_BASE_URL);
     } catch (e) {
-      this.configError = e instanceof MimoTtsError ? e : new MimoTtsError("mimo_bad_url", "bad baseUrl");
+      configError = e instanceof MimoTtsError ? e : new MimoTtsError("mimo_bad_url", "bad baseUrl");
       url = null;
     }
-    this.url = url;
-    this.voice = (options.voice ?? "").trim() || MIMO_DEFAULT_VOICE2;
-    this.format = options.responseFormat ?? "wav";
-    this.timeoutMs = options.timeoutMs ?? 8e3;
-    this.cooldownMs = options.cooldownMs ?? 3e4;
-    this.fetchImpl = options.fetchImpl ?? fetch;
-    this.now = options.now ?? Date.now;
-    this.lastMime = MIME2[this.format];
-  }
-  get mime() {
-    return this.lastMime;
-  }
-  updateVoice(voice, rate) {
-    this.voice = voice.trim() || this.options.voice?.trim() || MIMO_DEFAULT_VOICE2;
-    if (rate !== void 0 && Number.isFinite(rate)) this.rate = rate;
-  }
-  /** 合成并**随结果返回**本句专属 MIME（B6：不从共享 this.lastMime 事后回读，并发异构容器不串味）。 */
-  async synthesizeWithMime(text, options = {}) {
-    if (this.closed) throw new MimoTtsError("mimo_closed", "remote TTS engine closed");
-    const input = stripEmotionTags(text).replace(/\s+/g, " ").trim();
-    if (input === "") return { buf: Buffer.alloc(0), mime: this.lastMime };
-    if (this.now() >= this.downUntil) {
-      try {
-        const res = await this.remote(input, options);
-        this.lastError = void 0;
-        return res;
-      } catch (e) {
-        if (this.closed) throw new MimoTtsError("mimo_closed", "remote TTS engine closed");
-        if (e.name === "AbortError" && !(e instanceof MimoTtsError)) throw e;
-        const err = e instanceof MimoTtsError ? e : new MimoTtsError("mimo_unreachable", String(e));
-        this.lastError = err;
-        this.downUntil = this.now() + this.cooldownMs;
-        if (!this.options.fallback) throw err;
-        console.warn(`[dsh-voice-mode] remote TTS failed, using the local fallback for ${this.cooldownMs} ms: ${redactSecrets(err)}`);
-      }
-    }
-    if (this.closed) throw new MimoTtsError("mimo_closed", "remote TTS engine closed");
-    return this.viaFallback(text, options);
-  }
-  async synthesize(text, options = {}) {
-    return (await this.synthesizeWithMime(text, options)).buf;
+    const format = options.responseFormat ?? "wav";
+    const defaultVoice = (options.voice ?? "").trim() || MIMO_DEFAULT_VOICE;
+    super({
+      kind: "mimo",
+      url,
+      configError,
+      voice: defaultVoice,
+      fallbackVoice: defaultVoice,
+      apiKey: options.apiKey,
+      timeoutMs: options.timeoutMs ?? 8e3,
+      cooldownMs: options.cooldownMs ?? 3e4,
+      fallback: options.fallback,
+      fetchImpl: options.fetchImpl ?? fetch,
+      now: options.now ?? Date.now,
+      initialMime: MIME2[format],
+      makeError: (suffix, message) => new MimoTtsError(`mimo_${suffix}`, message)
+    });
+    this.options = options;
   }
   /** 自然语言风格指令：配置的 instructions + 语速（MiMo 无 speed 字段，语速走风格控制）。 */
   styleInstruction(rate) {
@@ -4746,114 +5166,58 @@ var MimoTtsEngine2 = class {
     }
     return parts.join("; ");
   }
-  async remote(input, options) {
-    if (this.url === null) throw this.configError;
+  buildRequest(input, options) {
     const messages = [];
-    const instruction = this.styleInstruction(options.rate ?? this.rate);
+    const instruction = this.styleInstruction(this.resolveRate(options));
     if (instruction) messages.push({ role: "user", content: instruction });
     messages.push({ role: "assistant", content: input });
     const body = {
-      model: (this.options.model ?? "").trim() || MIMO_DEFAULT_MODEL2,
+      model: (this.options.model ?? "").trim() || MIMO_DEFAULT_MODEL,
       messages,
-      audio: { voice: (options.voice || this.voice).trim(), format: this.format },
+      audio: { voice: this.resolveVoice(options), format: this.options.responseFormat ?? "wav" },
       stream: false
     };
     const headers = { "content-type": "application/json" };
     headers["api-key"] = (this.options.apiKey ?? "").trim();
-    const ac = new AbortController();
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      ac.abort();
-    }, this.timeoutMs);
-    this.inflight.add(ac);
+    return { headers, body };
+  }
+  async parseResponse(res, signal) {
+    const rawBytes = await readBoundedStreamBytes(
+      res,
+      MAX_MIMO_JSON_BYTES,
+      signal,
+      () => this.makeError("too_large", `response exceeds ${MAX_MIMO_JSON_BYTES} bytes`)
+    );
+    const rawJson = Buffer.from(rawBytes).toString("utf8");
+    let parsed;
     try {
-      const res = await this.fetchImpl(this.url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal: ac.signal,
-        redirect: "error"
-      });
-      if (!res.ok) {
-        const rawErr = await readMimoBytes(res, MAX_ERROR_BYTES3, true).then((b) => b.toString("utf8"), () => "");
-        const detail = redactBodySnippet(rawErr);
-        throw new MimoTtsError("mimo_http_error", `HTTP ${res.status}${detail ? `: ${detail}` : ""}`);
-      }
-      const rawJson = (await readMimoBytes(res, MAX_JSON_BYTES, false)).toString("utf8");
-      let parsed;
-      try {
-        parsed = JSON.parse(rawJson);
-      } catch {
-        throw new MimoTtsError("mimo_bad_payload", "non-JSON response from MiMo TTS");
-      }
-      const data = extractMimoAudio(parsed);
-      if (!data) throw new MimoTtsError("mimo_empty_audio", "empty audio");
-      const buf = decodeBase64Audio(data);
-      if (buf.length === 0) throw new MimoTtsError("mimo_empty_audio", "empty audio");
-      const ctype = (res.headers.get("content-type") ?? "").toLowerCase();
-      const sniffed = sniffAudioMime2(buf, "");
-      let mime;
-      if (sniffed) mime = sniffed;
-      else if (ctype.startsWith("audio/")) mime = ctype.split(";")[0].trim();
-      else throw new MimoTtsError("mimo_bad_payload", `non-audio response (content-type: ${ctype || "none"})`);
-      this.lastMime = mime;
-      return { buf, mime };
-    } catch (e) {
-      if (timedOut) throw new MimoTtsError("mimo_timeout", `no audio within ${this.timeoutMs} ms`);
-      throw e;
-    } finally {
-      clearTimeout(timer);
-      this.inflight.delete(ac);
+      parsed = JSON.parse(rawJson);
+    } catch {
+      throw this.makeError("bad_payload", "non-JSON response from MiMo TTS");
     }
-  }
-  async viaFallback(text, options) {
-    if (this.closed) throw new MimoTtsError("mimo_closed", "remote TTS engine closed");
-    if (!this.options.fallback) {
-      throw this.lastError ?? new MimoTtsError("mimo_unreachable", "remote TTS unavailable");
-    }
-    this.fallbackEngine ??= this.options.fallback();
-    const fb = this.fallbackEngine;
-    const rateOpt = { rate: options.rate ?? this.rate };
-    const res = fb.synthesizeWithMime ? await fb.synthesizeWithMime(text, rateOpt) : { buf: await fb.synthesize(text, rateOpt), mime: fb.mime };
-    this.lastMime = res.mime;
-    return res;
-  }
-  interrupt() {
-    for (const ac of this.inflight) ac.abort();
-    this.inflight.clear();
-    this.fallbackEngine?.interrupt?.();
-  }
-  status() {
-    const err = this.lastError ?? this.configError;
-    const fallingBack = this.now() < this.downUntil;
-    return {
-      engine: "mimo",
-      // 冷却期（远程失败后走本地回退）同样视为非就绪，与 openai 引擎同口径。
-      ready: !fallingBack && !this.configError,
-      loading: false,
-      error: err?.message,
-      errorCode: err?.code,
-      keyPresent: Boolean(this.options.apiKey && this.options.apiKey.trim().length > 0)
-    };
-  }
-  async close() {
-    this.closed = true;
-    this.interrupt();
-    const fb = this.fallbackEngine;
-    this.fallbackEngine = null;
-    await fb?.close();
+    const data = extractMimoAudio(parsed);
+    if (!data) throw this.makeError("empty_audio", "empty audio");
+    const buf = decodeMimoAudio(data);
+    if (buf.length === 0) throw this.makeError("empty_audio", "empty audio");
+    const ctype = (res.headers.get("content-type") ?? "").toLowerCase();
+    const sniffed = sniffAudioMime2(buf, "");
+    let mime;
+    if (sniffed) mime = sniffed;
+    else if (ctype.startsWith("audio/")) mime = ctype.split(";")[0].trim();
+    else throw this.makeError("bad_payload", `non-audio response (content-type: ${ctype || "none"})`);
+    this.lastMime = mime;
+    return { buf, mime };
   }
 };
 
 // src/settings-store.ts
 import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join as join4 } from "node:path";
+import { homedir as homedir2 } from "node:os";
+import { dirname, join as join5 } from "node:path";
 var SETTINGS_FILE_NAME = "voice-mode.settings.json";
 function settingsFilePath(profileHome) {
-  const home = typeof profileHome === "string" && profileHome ? profileHome : process.env.DSH_HOME || join4(homedir(), ".dsh");
-  return join4(home, SETTINGS_FILE_NAME);
+  const home = typeof profileHome === "string" && profileHome ? profileHome : process.env.DSH_HOME || join5(homedir2(), ".dsh");
+  return join5(home, SETTINGS_FILE_NAME);
 }
 function pickKnownKeys(input, keys) {
   const out = {};
@@ -4940,7 +5304,7 @@ function parseLegacyVoiceSection(text) {
 function readLegacyVoiceSettings(dir, keys) {
   for (const name2 of ["settings.yaml", "settings.yaml.imported"]) {
     try {
-      const parsed = parseLegacyVoiceSection(readFileSync(join4(dir, name2), "utf8"));
+      const parsed = parseLegacyVoiceSection(readFileSync(join5(dir, name2), "utf8"));
       const picked = pickKnownKeys(parsed, keys);
       if (Object.keys(picked).length > 0) return picked;
     } catch {
@@ -4958,24 +5322,6 @@ var name = "voice-mode";
 var NS_VOICE_MODE = "voice-mode";
 var MUTED_STREAMS_WITHOUT_TURN = 4;
 var BASE_PATH = "/voice-mode";
-var PREVIEW_NETWORK_PATTERN = /fetch failed|ECONN|ENOTFOUND|getaddrinfo|ETIMEDOUT|EAI_AGAIN|network|unreachable|socket hang up|aborted|WebSocket error/i;
-var PREVIEW_AUTH_PATTERN = /HTTP 401|HTTP 403|unauthorized|invalid[ _-]?api[ _-]?key|incorrect api key|authentication failed|missing api key/i;
-var PREVIEW_ENGINE_PATTERN = /model download|model verify|init failed|child exited|tts child|local TTS|prepare|sherpa|local Kokoro|closed|init cooldown/i;
-var PREVIEW_TEXT_PATTERN = /empty or invalid audio|invalid audio|invalid text|too long|truncat|exceeds \d+ bytes|bad_payload|bad_audio|invalid base64|textual body/i;
-function classifyPreviewError(msg) {
-  if (PREVIEW_TEXT_PATTERN.test(msg)) return "text";
-  if (PREVIEW_AUTH_PATTERN.test(msg)) return "auth";
-  if (PREVIEW_NETWORK_PATTERN.test(msg)) return "network";
-  if (PREVIEW_ENGINE_PATTERN.test(msg)) return "engine";
-  return "unknown";
-}
-var PREVIEW_ERROR_CODES = {
-  network: "preview_network",
-  engine: "preview_engine",
-  text: "preview_text",
-  auth: "preview_auth",
-  unknown: "preview_unknown"
-};
 var respondJson2 = (res, status, payload) => {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(payload));
@@ -4983,247 +5329,6 @@ var respondJson2 = (res, status, payload) => {
 var VOICE_SPOKEN_SECTION = "voice-mode:spoken-format";
 var VOICE_SPOKEN_SECTION_ORDER = 10300;
 var inject = ["webServer", "settings", "sessions"];
-var defaultModelCacheDir = () => process.platform === "win32" ? join5(process.env.LOCALAPPDATA ?? join5(homedir2(), "AppData", "Local"), "dsh-voice-mode", "models") : join5(homedir2(), ".cache", "dsh-voice-mode", "models");
-var VOICE_SETTINGS_DEFAULTS = {
-  ttsEngine: "edge",
-  kokoroModel: "int8",
-  voice: "zh-CN-XiaoxiaoNeural",
-  rate: 1.1,
-  interruptLevel: 0,
-  silenceMs: 1500,
-  idleTimeoutMinutes: 5,
-  modelHost: "",
-  autoSend: true,
-  autoResume: false,
-  mode: "toggle",
-  readAloud: "voice",
-  showCaptions: true,
-  showStatusBar: true,
-  // 批 7O（ADR-0006）：bargeInMode 默认 'auto' → 'detect'（I10 豁免：ADR-0006 已 accepted 拍板，
-  // 老用户显式 auto 不受影响，新用户/未调过的用户开箱即对）。
-  bargeInMode: "detect",
-  echoGateDb: 6,
-  shortcut: "Ctrl+Shift+V",
-  composerShortcut: "Alt+Enter",
-  spokenFormat: true,
-  senseVoice: true,
-  wakeWord: "",
-  toolBeep: false,
-  senseITN: true,
-  // 批 3：captionFontSize 默认 0（12px），与现状 client.tsx 外层 fontSize:12 视觉零变化；
-  //   captionMaxWidth 默认 1（70vw）：视口 <686px 时窄于现状 480px；≈686px 时接近；>686px 时宽于 480px（取舍见 schema description）。
-  captionFontSize: 0,
-  captionMaxWidth: 1,
-  // 批 5：backchannel 默认 true（产品决策；关 = 不挂 onBackchannel 回调，行为等同改造前）。
-  backchannelYield: true,
-  // Issue #15 批 1 / ADR-0012：打断抢救默认开（I10 有意豁免：默认体验破损=本 issue 存在原因）。
-  bargeInSalvage: true,
-  // Issue #15 批 4：LLM 纠错默认关（默认开=未申报的 I10 豁免+每条多一次 RTT/token）。
-  llmCorrect: false,
-  // E1：在线预设默认空 = 手动（沿用 Config 文件值，零行为变化）。
-  openaiPreset: "",
-  openaiBaseUrl: "",
-  openaiModel: "",
-  openaiApiKey: "",
-  // Q2 Key 跟预设走：面板按预设存的 key 表（空对象 = 全未配）。
-  openaiApiKeys: {},
-  mimoApiKey: "",
-  // P1-3：纠错词表默认空（与 Config 层 asrReplacements 默认 [] 对齐）。
-  asrReplacements: [],
-  // 批 G 任务 3：让位窗口默认 1500ms（与改造前批 5 行为字节等价；用户可调 500-3000ms）。
-  yieldMs: 1500
-};
-var DESC = {
-  ttsEngine: en.descTtsEngine,
-  kokoroModel: en.descKokoroModel,
-  voice: en.descVoice,
-  rate: en.descRate,
-  interruptLevel: en.descInterrupt,
-  silenceMs: en.descSilence,
-  idleTimeoutMinutes: en.descIdle,
-  modelHost: en.descModelHost,
-  autoSend: en.descAutoSend,
-  autoResume: en.descAutoResume,
-  mode: en.descMode,
-  readAloud: en.descReadAloud,
-  showCaptions: en.descShowCaptions,
-  showStatusBar: en.descShowStatusBar,
-  composerShortcut: en.descComposerShortcut,
-  bargeInMode: en.descBargeIn,
-  echoGateDb: en.descEchoGate,
-  shortcut: en.descShortcut,
-  spokenFormat: en.descSpokenFormat,
-  senseVoice: en.descSenseVoice,
-  wakeWord: en.descWakeWord,
-  toolBeep: en.descToolBeep,
-  senseITN: en.descSenseITN,
-  captionFontSize: en.descCaptionFontSize,
-  captionMaxWidth: en.descCaptionMaxWidth,
-  backchannelYield: en.descBackchannelYield,
-  bargeInSalvage: en.descBargeInSalvage,
-  llmCorrect: en.descLlmCorrect,
-  openaiPreset: en.descOpenaiPreset,
-  openaiBaseUrl: en.descOpenaiBaseUrl,
-  openaiModel: en.descOpenaiModel,
-  openaiApiKey: en.descOpenaiApiKey,
-  openaiApiKeys: en.descOpenaiApiKeys,
-  mimoApiKey: en.descMimoApiKey,
-  asrReplacements: en.descAsrReplacements,
-  yieldMs: en.descYieldMs
-};
-function createVoiceSettingsSchema(defs) {
-  const d = { ...VOICE_SETTINGS_DEFAULTS, ...defs };
-  return z2.object({
-    ttsEngine: z2.union(TTS_ENGINE_KINDS2.map((k) => z2.const(k))).default(d.ttsEngine).description(
-      DESC.ttsEngine
-    ),
-    kokoroModel: z2.union([z2.const("int8"), z2.const("fp32")]).default(d.kokoroModel).description(
-      DESC.kokoroModel
-    ),
-    voice: z2.string().default(d.voice).description(
-      DESC.voice
-    ),
-    rate: z2.number().min(0.5).max(2).default(d.rate).description(DESC.rate),
-    interruptLevel: z2.union([z2.const(0), z2.const(1), z2.const(2)]).default(d.interruptLevel).description(
-      DESC.interruptLevel
-    ),
-    silenceMs: z2.number().min(500).max(3e4).default(d.silenceMs).description(DESC.silenceMs),
-    idleTimeoutMinutes: z2.number().min(1).max(120).default(d.idleTimeoutMinutes).description(DESC.idleTimeoutMinutes),
-    modelHost: z2.string().default(d.modelHost).description(DESC.modelHost),
-    autoSend: z2.boolean().default(d.autoSend).description(DESC.autoSend),
-    // 批 7N 重做 5/5：与 strings.ts descAutoResume 同步——明确「下次进入语音会话即生效」。
-    autoResume: z2.boolean().default(d.autoResume).description(DESC.autoResume),
-    mode: z2.union([z2.const("toggle"), z2.const("hold"), z2.const("once")]).default(d.mode).description(DESC.mode),
-    readAloud: z2.union([z2.const("voice"), z2.const("always"), z2.const("off")]).default(d.readAloud).description(DESC.readAloud),
-    showCaptions: z2.boolean().default(d.showCaptions).description(DESC.showCaptions),
-    showStatusBar: z2.boolean().default(d.showStatusBar).description(DESC.showStatusBar),
-    composerShortcut: z2.string().default(d.composerShortcut).description(DESC.composerShortcut),
-    bargeInMode: z2.union([z2.const("auto"), z2.const("manual"), z2.const("detect")]).default(d.bargeInMode).description(DESC.bargeInMode),
-    echoGateDb: z2.number().min(3).max(12).default(d.echoGateDb).description(
-      DESC.echoGateDb
-    ),
-    shortcut: z2.string().default(d.shortcut).description(DESC.shortcut),
-    spokenFormat: z2.boolean().default(d.spokenFormat).description(DESC.spokenFormat),
-    senseVoice: z2.boolean().default(d.senseVoice).description(DESC.senseVoice),
-    wakeWord: z2.string().default(d.wakeWord).description(DESC.wakeWord),
-    toolBeep: z2.boolean().default(d.toolBeep).description(DESC.toolBeep),
-    senseITN: z2.boolean().default(d.senseITN).description(DESC.senseITN),
-    captionFontSize: z2.union([z2.const(0), z2.const(1), z2.const(2), z2.const(3)]).default(d.captionFontSize).description(
-      DESC.captionFontSize
-    ),
-    captionMaxWidth: z2.union([z2.const(0), z2.const(1), z2.const(2)]).default(d.captionMaxWidth).description(
-      DESC.captionMaxWidth
-    ),
-    backchannelYield: z2.boolean().default(d.backchannelYield).description(
-      DESC.backchannelYield
-    ),
-    // Issue #15 批 1 / ADR-0012：打断语音抢救（默认 true，I10 有意豁免）。
-    bargeInSalvage: z2.boolean().default(d.bargeInSalvage).description(
-      DESC.bargeInSalvage
-    ),
-    // Issue #15 批 4：LLM 纠错（默认 false）。
-    llmCorrect: z2.boolean().default(d.llmCorrect).description(
-      DESC.llmCorrect
-    ),
-    // E1：在线预设 id（'' = 手动沿用 Config 文件；已知 id 见 tts-openai.ts OPENAI_PRESETS）。
-    openaiPreset: z2.string().default(d.openaiPreset).description(
-      DESC.openaiPreset
-    ),
-    // 2026-11-19：在线 TTS 的 URL/模型/key 允许在设置卡片里填（不必改 profile YAML）。
-    openaiBaseUrl: z2.string().default(d.openaiBaseUrl).description(DESC.openaiBaseUrl),
-    openaiModel: z2.string().default(d.openaiModel).description(DESC.openaiModel),
-    // secret：GET /settings 会把它抹成空串，只回 hasOpenaiApiKey 布尔；POST 可写。
-    openaiApiKey: z2.string().role("secret").default(d.openaiApiKey).description(DESC.openaiApiKey),
-    // Q2 Key 跟预设走：面板按预设存的 key 表（值须为字符串；非字符串由 zod 拒收回 400）。
-    openaiApiKeys: z2.dict(z2.string()).default(d.openaiApiKeys ?? {}).description(DESC.openaiApiKeys),
-    mimoApiKey: z2.string().role("secret").default(d.mimoApiKey).description(DESC.mimoApiKey),
-    // P1-3：用户纠错词表（默认空；非法条目由 zod 整表拒绝，POST 回 400；上限 200 条与设置卡片一致，防超大覆盖层）。
-    asrReplacements: z2.array(AsrReplacementSchema).max(200).default(d.asrReplacements).description(
-      DESC.asrReplacements
-    ),
-    yieldMs: z2.number().min(500).max(3e3).default(d.yieldMs).description(
-      DESC.yieldMs
-    )
-  });
-}
-var VoiceSettingsSchema = createVoiceSettingsSchema();
-var OpenAiTtsConfig = z2.object({
-  baseUrl: z2.string().default("").description("API base URL, e.g. https://api.openai.com/v1, https://openrouter.ai/api/v1 or a self-hosted server."),
-  apiKey: z2.string().role("secret").default("").description("Bearer key; leave empty for servers without auth."),
-  apiKeys: z2.dict(z2.string().role("secret")).role("secret").default({}).description("Per-preset key override keyed by preset id (apiKeys[id] wins over apiKey). Keeps one credential per provider without editing the single key on every switch."),
-  model: z2.string().default("").description("Model name sent to the server."),
-  voice: z2.string().default("").description("Default voice name on the server (the voice setting overrides it)."),
-  instructions: z2.string().default("").description("Optional style instructions for models that accept them."),
-  responseFormat: z2.union([z2.const("mp3"), z2.const("wav")]).default("mp3"),
-  timeoutMs: z2.number().min(1e3).max(6e4).default(8e3).description("Per-sentence timeout; slower counts as unavailable."),
-  fallback: z2.union([z2.const("none"), z2.const("vits"), z2.const("kokoro")]).default("none").description("Local engine used while the server is unreachable or slow."),
-  fallbackVoice: z2.string().default("").description("Voice for the fallback engine (empty = its default).")
-});
-var MimoTtsConfig = z2.object({
-  apiKey: z2.string().role("secret").default("").description("MiMo API key (sent as the api-key header; never reuse another vendor key here)."),
-  baseUrl: z2.string().default("https://api.xiaomimimo.com/v1").description("MiMo API base URL; defaults to the official endpoint."),
-  model: z2.string().default("mimo-v2.5-tts").description("Model id: mimo-v2.5-tts / mimo-v2.5-tts-voicedesign / mimo-v2.5-tts-voiceclone."),
-  voice: z2.string().default("mimo_default").description("Preset voice id (the voice setting overrides it)."),
-  instructions: z2.string().default("").description("Natural-language style instruction (emotion, dialect, pace)."),
-  responseFormat: z2.union([z2.const("wav"), z2.const("mp3")]).default("wav").description("Container format; raw pcm is not supported because it cannot be labelled with a decodable MIME."),
-  timeoutMs: z2.number().min(1e3).max(6e4).default(8e3).description("Per-sentence timeout; slower counts as unavailable."),
-  fallback: z2.union([z2.const("none"), z2.const("vits"), z2.const("kokoro")]).default("none").description("Local engine used while the server is unreachable or slow."),
-  fallbackVoice: z2.string().default("").description("Voice for the fallback engine (empty = its default).")
-});
-var Config = z2.object({
-  enabled: z2.boolean().default(true),
-  cacheDir: z2.string().default(defaultModelCacheDir()),
-  modelHost: z2.string().default("https://huggingface.co"),
-  ttsEngine: z2.union(TTS_ENGINE_KINDS2.map((k) => z2.const(k))).default("edge"),
-  openaiTts: OpenAiTtsConfig,
-  mimoTts: MimoTtsConfig,
-  kokoroModel: z2.union([z2.const("int8"), z2.const("fp32")]).default("int8"),
-  allowLan: z2.boolean().default(false),
-  asrReplacements: z2.array(AsrReplacementSchema).default([]),
-  allowCustomModelHost: z2.boolean().default(false),
-  voice: z2.string().default("zh-CN-XiaoxiaoNeural"),
-  // I3（Issue #15 审查 Important）：数值旋钮补 min/max，与 VoiceSettingsValue schema
-  // （createVoiceSettingsSchema）逐字段一致。早年 Config 层是裸 z.number()——cordis.patch.yml
-  // 手滑写 rate:5 会得到五倍速朗读、silenceMs:10 会把每句话按音节碎切，且没有任何一层会拦。
-  // 两层同界：Config 是 baseline、settings schema 是覆盖层，任一层失守都让非法值直达运行时。
-  rate: z2.number().min(0.5).max(2).default(1.1),
-  interruptLevel: z2.union([z2.const(0), z2.const(1), z2.const(2)]).default(0),
-  silenceMs: z2.number().min(500).max(3e4).default(1500),
-  idleTimeoutMinutes: z2.number().min(1).max(120).default(5),
-  // 设置面板字段（与 VoiceSettingsValue 一一对应；0.1.7+ 由插件自身 Config 派生读取）。
-  // 注意：刻意不标 .volatile() —— schemastery 3.18.4 的 volatile 会破坏 schema 函数
-  // 调用形态（sv({}) → {field:{}}），而 0.1.5-rc.3 起的设置分层会调用插件 Config 做
-  // merge，{} 透过 mergeLayers 污染并触发 ValidationError（2026-09-23 实测）。
-  // 0.1.7 功能读取走 config 直接读，不依赖 volatile（仅官方 UI 自动投影受影响，
-  // 本插件自带 settings-form 设置面板 + /voice-mode/config，不受影响）。
-  autoSend: z2.boolean().default(true),
-  autoResume: z2.boolean().default(false),
-  mode: z2.union([z2.const("toggle"), z2.const("hold"), z2.const("once")]).default("toggle"),
-  readAloud: z2.union([z2.const("voice"), z2.const("always"), z2.const("off")]).default("voice"),
-  showCaptions: z2.boolean().default(true),
-  showStatusBar: z2.boolean().default(true),
-  bargeInMode: z2.union([z2.const("auto"), z2.const("manual"), z2.const("detect")]).default("detect"),
-  // I3 + M7（zod 界）：echoGateDb / yieldMs 与 settings schema 同界（3-12 dB / 500-3000ms）。
-  // client 与 NumberField 虽会 clamp，但那只是 UI 兜底——Config 层无界时 YAML 手滑
-  // 仍可把回声门阈设成 0（句句误打断）或让位窗口设成 60000（让位后一分钟不说话）。
-  echoGateDb: z2.number().min(3).max(12).default(6),
-  shortcut: z2.string().default("Ctrl+Shift+V"),
-  composerShortcut: z2.string().default("Alt+Enter"),
-  spokenFormat: z2.boolean().default(true),
-  senseVoice: z2.boolean().default(true),
-  wakeWord: z2.string().default(""),
-  toolBeep: z2.boolean().default(false),
-  senseITN: z2.boolean().default(true),
-  captionFontSize: z2.union([z2.const(0), z2.const(1), z2.const(2), z2.const(3)]).default(0),
-  captionMaxWidth: z2.union([z2.const(0), z2.const(1), z2.const(2)]).default(1),
-  backchannelYield: z2.boolean().default(true),
-  // Issue #15 批 4：LLM 纠错默认关。
-  llmCorrect: z2.boolean().default(false),
-  // Issue #15 批 1 / ADR-0012：打断语音抢救（默认 true，I10 有意豁免）。
-  bargeInSalvage: z2.boolean().default(true),
-  // I3 + M7（zod 界）：500-3000ms，与 settings schema 一致。
-  yieldMs: z2.number().min(500).max(3e3).default(1500)
-});
 function displayOf(v) {
   return { readAloud: v.readAloud, showCaptions: v.showCaptions, showStatusBar: v.showStatusBar };
 }
@@ -6142,7 +6247,7 @@ function apply(ctx, config) {
             respondJson2(res, 400, { code: "bad_request", error: "invalid json" });
             return;
           }
-          const dirs = engine === "kokoro" ? [kokoroModelDir("int8"), kokoroModelDir("fp32")].map((d) => join5(config.cacheDir, d)) : [join5(config.cacheDir, TTS_MODEL_REPO)];
+          const dirs = engine === "kokoro" ? [kokoroModelDir("int8"), kokoroModelDir("fp32")].map((d) => join6(config.cacheDir, d)) : [join6(config.cacheDir, TTS_MODEL_REPO)];
           void Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true }))).then(() => {
             if (engineKind === engine) {
               queue.setEngine(makeEngine(engine));
