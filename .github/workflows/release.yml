@@ -49,6 +49,8 @@ jobs:
         run: node scripts/check-build-tag.mjs
       - name: Check THIRD_PARTY_NOTICES versions match lockfile
         run: node scripts/check-notices-versions.mjs
+      - name: Root manifest consistency check
+        run: node scripts/check-root-manifest.mjs
 
       - run: pnpm install --frozen-lockfile
       # 0.7.54 复盘：tag 树里的 lib 必须能由源码干净重建（含双产物标签一致）。
@@ -67,6 +69,9 @@ jobs:
       # 发版声明面：README/STATE 必须已跟到本次版本，否则「发出去的版本」与「文档说的版本」不一致
       - name: Release declaration sync check
         run: node scripts/check-release-sync.mjs
+      # 发布包最终会以 npm 安装形态到达用户；CI 的 install job 查过，但 tag 可能直接指向未经 CI 的提交。
+      - name: Verify fresh install (pnpm + npm)
+        run: bash scripts/verify-install.sh
 
       - name: Publish to npm
         env:

@@ -54,6 +54,11 @@ check-engines:
 verify-install:
     cd {{plugin}} && bash scripts/verify-install.sh
 
+# 静态检查仓库内的 shell 脚本（需要 shellcheck；devShell 已提供）
+lint-shell:
+    @command -v shellcheck >/dev/null 2>&1 || { echo "lint-shell 需要 shellcheck：请先进入 nix develop（direnv 加载 .envrc）或安装 shellcheck" >&2; exit 1; }
+    shellcheck -S warning .githooks/run .githooks/pre-commit .githooks/pre-push {{plugin}}/scripts/*.sh test/run-isolated.sh test/spoken-prompt-rpc.sh
+
 # 提交前快速检查
 check-fast: check-doc-anchors check-root-manifest check-notices check-release-sync
 
@@ -62,6 +67,7 @@ check:
     #!/usr/bin/env bash
     set -euo pipefail
     just check-fast
+    just lint-shell
     just check-lib-drift
     just typecheck
     just build
