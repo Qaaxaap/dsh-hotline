@@ -8,8 +8,9 @@
  *  - subscribe/getSnapshot：语言切换与词典注册都会 bump revision 并通知订阅者。
  */
 import assert from 'node:assert/strict'
+import { after, test } from 'node:test'
 import { build } from 'esbuild'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -31,6 +32,7 @@ await build({
   plugins: [{ name: 'react-stub', setup(b) { b.onResolve({ filter: /^react$/ }, () => ({ path: reactStub })) } }],
 })
 const M = await import(pathToFileURL(out).href)
+after(() => rmSync(work, { recursive: true, force: true }))
 
 /** 官方 LocaleRuntime 的最小忠实复刻。 */
 function makeFakeLocale(initial = 'en') {
@@ -63,11 +65,7 @@ function makeFakeLocale(initial = 'en') {
   }
 }
 
-let n = 0
-const t = (name, fn) => { fn(); n++; console.log(`  ✓ ${name}`) }
-console.log('i18n 单测')
-
-t('服务缺失：回退本地实现；<html lang> 判定中/英', () => {
+test('服务缺失：回退本地实现；<html lang> 判定中/英', () => {
   globalThis.document = { documentElement: { lang: 'zh-CN' } }
   M.bindLocale(undefined)
   assert.equal(M.t('stateVoiceMode'), '语音模式')
@@ -80,7 +78,7 @@ t('服务缺失：回退本地实现；<html lang> 判定中/英', () => {
   delete globalThis.document
 })
 
-t('官方服务：zh/en 词典注册到 voice-mode 命名空间，语言切换即时生效', () => {
+test('官方服务：zh/en 词典注册到 voice-mode 命名空间，语言切换即时生效', () => {
   const loc = makeFakeLocale('en')
   const dispose = M.bindLocale(loc)
   assert.equal(M.t('stateVoiceMode'), 'Voice Mode')
@@ -92,7 +90,7 @@ t('官方服务：zh/en 词典注册到 voice-mode 命名空间，语言切换�
   dispose()
 })
 
-t('外部语言包缺失本插件命名空间：回落英文；有语言包则用其翻译', () => {
+test('外部语言包缺失本插件命名空间：回落英文；有语言包则用其翻译', () => {
   const loc = makeFakeLocale('ja')
   const dispose = M.bindLocale(loc)
   assert.equal(M.t('stateVoiceMode'), 'Voice Mode')
@@ -103,7 +101,7 @@ t('外部语言包缺失本插件命名空间：回落英文；有语言包则�
   dispose()
 })
 
-t('占位符：传 params 替换；不传则原样保留供调用方自行 replace', () => {
+test('占位符：传 params 替换；不传则原样保留供调用方自行 replace', () => {
   const loc = makeFakeLocale('en')
   const dispose = M.bindLocale(loc)
   assert.equal(M.t('sayWake', { wake: '小D' }), 'Say "小D" to start')
@@ -113,7 +111,7 @@ t('占位符：传 params 替换；不传则原样保留供调用方自行 repla
   dispose()
 })
 
-t('释放后可重新注册（热重载不因重复注册抛错）', () => {
+test('释放后可重新注册（热重载不因重复注册抛错）', () => {
   const loc = makeFakeLocale('en')
   const d1 = M.bindLocale(loc)
   d1()
@@ -123,7 +121,7 @@ t('释放后可重新注册（热重载不因重复注册抛错）', () => {
   d2()
 })
 
-t('重复注册被捕获 → 回落本地词典（bind 替换后重绑触发 register 抛错，非「官方返回 key」路径）', () => {
+test('重复注册被捕获 → 回落本地词典（bind 替换后重绑触发 register 抛错，非「官方返回 key」路径）', () => {
   const loc = makeFakeLocale('en')
   const d1 = M.bindLocale(loc)
   const d2 = M.bindLocale(loc) // 第二次注册同 ns 会抛 → 内部捕获并回退
@@ -133,7 +131,7 @@ t('重复注册被捕获 → 回落本地词典（bind 替换后重绑触发 reg
   d1(); d2()
 })
 
-t('useLang：订阅官方服务；语言切换会通知订阅者', () => {
+test('useLang：订阅官方服务；语言切换会通知订阅者', () => {
   const loc = makeFakeLocale('en')
   const dispose = M.bindLocale(loc)
   globalThis.__reactCalls = []
@@ -148,7 +146,7 @@ t('useLang：订阅官方服务；语言切换会通知订阅者', () => {
   dispose()
 })
 
-t('官方服务异常（getSnapshot 抛错）→ 回退不崩', () => {
+test('官方服务异常（getSnapshot 抛错）→ 回退不崩', () => {
   const loc = makeFakeLocale('en')
   loc.getSnapshot = () => { throw new Error('boom') }
   loc.getLocale = () => { throw new Error('boom') }
@@ -159,14 +157,16 @@ t('官方服务异常（getSnapshot 抛错）→ 回退不崩', () => {
   dispose()
 })
 
-t('bind 替换后重绑：重复注册抛错被捕获 → 回落本地词典（原名「键缺失」名实不符——官方返回 key 的路径未被走到）', () => {
+test('bind 替换后重绑：重复注册抛错被捕获 → 回落本地词典（原名「键缺失」名实不符——官方返回 key 的路径未被走到）', () => {
   const loc = makeFakeLocale('en')
   const dispose = M.bindLocale(loc)
   loc.bind = () => (key) => key // 模拟查不到
   // 重新绑定使用被替换的 bind——register 因同 ns 重复注册抛错，走 catch 回退
   M.bindLocale(loc)
+  // 本地回退会读 document/navigator；Node 21+ 的 navigator.language 跟随宿主 LANG，
+  // 中文终端下默认是 zh-CN，因此这里显式固定语言，不依赖运行环境。
+  globalThis.document = { documentElement: { lang: 'en' } }
   assert.equal(M.t('stateVoiceMode'), 'Voice Mode')
+  delete globalThis.document
   dispose()
 })
-
-console.log(`\ni18n：${n} 项通过`)

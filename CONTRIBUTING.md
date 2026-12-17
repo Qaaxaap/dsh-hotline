@@ -53,6 +53,7 @@ just check
 - 测试行为、边界和失败路径。源码字符串或结构锁只保留无法用行为测试覆盖且对应明确安全或架构后果的不变量，并写清它防止的具体用户可见故障或安全边界。
 - 不要用真实等待计时器验证退避、重试或超时；用可注入时钟、deferred gate 或缩小预算。真实付费接口和需要本机凭据的脚本不进入默认套件，[l4-real-llm.mjs](plugin/dsh-voice-mode/test/l4-real-llm.mjs) 通过 `pnpm run verify:l4` 手动运行。
 - 默认套件自动发现 `test/*.test.mjs`；需要显式执行的额外入口写在 `scripts/test-files.txt`。需要凭据或模型缓存的手动脚本不要命名为 `.test.mjs`。
+- 测试不要依赖宿主 locale。需要中文或英文文案时，显式设置 `document.documentElement.lang` 或 stub `navigator.language`；Node 的 `navigator.language` 会跟随 `LANG`。
 
 ### Git 钩子
 
