@@ -19,7 +19,7 @@
 | E1 | 在线预设 7 家（含 Groq PlayAI） | `src/tts-openai.ts` `OPENAI_PRESETS` | `test/tts-openai.test.mjs`、`test/online-tts.test.mjs`（9 项） | ✅ |
 | E1 | 按预设多 key（`openaiTts.apiKeys`） | `src/online-tts.ts`、`src/tts-openai.ts` | `test/online-tts.test.mjs` 优先级矩阵；`test/tts-openai.test.mjs` 多 key 用例 | ✅ |
 | E1 | 在线 TTS 全 UI 配置（URL/model/key/音色/自定义） | `src/settings-form.tsx`、`src/index.ts` 设置键 | `test/settings-doc-consistency.test.mjs`（含中英文 README）、`test/settings-deep-audit.test.mjs` | ✅ |
-| E1 | MiMo 专用引擎（独立 key + 冷却回退 + 卡片可填 key） | `src/tts-mimo.ts`、`src/index.ts` 路由 | `test/tts-mimo.test.mjs`、`test/tts-deep-audit.test.mjs`、`test/engine-kind.test.mjs` | ✅ |
+| E1 | MiMo 专用引擎（独立 key + 冷却回退 + 卡片可填 key） | `src/tts-mimo.ts`、`src/index.ts` 的 `MimoTtsEngine` 路由 | `test/tts-mimo.test.mjs`、`test/tts-deep-audit.test.mjs`、`test/engine-kind.test.mjs`（`TtsEngineKind`） | ✅ |
 | E0 | 基座健康检查 / prefetch revision 锁定 / 清单一致性 | `src/models.ts`、`src/tts-local.ts`、`scripts/prefetch.mjs` | `test/prefetch-pins.test.mjs`（6 项）、`test/asr-host-deep-audit.test.mjs` | ✅ |
 | 降 Edge 依赖 | 本地 VITS / Kokoro 与在线引擎并存 | `src/tts-local.ts`、`src/tts-queue.ts` | `test/offline-gates.mjs`（真实本地 VITS → ASR 闭环）、`test/tts-queue-engine.test.mjs`（32 项）、`test/tts-deep-audit.test.mjs` | ✅ |
 | MIME 正确性 | 每段音频随结果返回 MIME、非音频 200 判失败、客户端容器全支持 | `src/audio-format.ts`、`src/tts-openai.ts`、`src/tts-mimo.ts`、`src/tts-queue.ts`、`src/client.tsx` | `test/tts-openai.test.mjs`、`test/tts-deep-audit.test.mjs`、`test/client-deep-audit.test.mjs` | ✅ |
