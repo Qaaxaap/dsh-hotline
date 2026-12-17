@@ -1,5 +1,7 @@
 # 安全策略 / Security Policy
 
+> 本仓库是 Hotline fork（[Qaaxaap/dsh-hotline](https://github.com/Qaaxaap/dsh-hotline)），安全策略继承自上游 dsh-voice-mode。当前基线包名仍为 dsh-voice-mode，插件目录、HTTP 前缀、设置文件与缓存路径也暂未改名；改名与迁移在后续代码阶段进行。
+
 ## 支持的版本 / Supported versions
 
 仅最新发布版本接受安全修复。**0.7.23 及更早版本**存在已知的安装/加载或上游默认语音握手退役缺陷（见 `CHANGELOG.md` 0.7.18 与 0.7.24），已在 npm 标记为 deprecated，请升级到最新版本。
@@ -7,8 +9,8 @@ Only the latest release receives security fixes. Versions **0.7.23 and earlier**
 
 ## 报告漏洞 / Reporting a vulnerability
 
-请**不要**在公开 issue 里披露漏洞细节。请使用 GitHub 的私密漏洞报告：仓库 **Security → Report a vulnerability**（已启用）。我们会尽快确认并给出处理方案；修复发布后会在 `CHANGELOG.md` 中说明。
-Please do **not** disclose vulnerability details in a public issue. Use GitHub's private vulnerability reporting: **Security → Report a vulnerability** on this repository (enabled). We will acknowledge it and respond with a plan; fixes are noted in `CHANGELOG.md` once released.
+请**不要**在公开 issue 里披露漏洞细节。请使用 GitHub 的私密漏洞报告入口：仓库 **Security → Report a vulnerability**（[Qaaxaap/dsh-hotline 私密报告入口](https://github.com/Qaaxaap/dsh-hotline/security/advisories/new)）。我们会尽快确认并给出处理方案；修复发布后会在 `CHANGELOG.md` 中说明。
+Please do **not** disclose vulnerability details in a public issue. Use GitHub's private vulnerability reporting: **Security → Report a vulnerability** on [this repository](https://github.com/Qaaxaap/dsh-hotline/security/advisories/new). We will acknowledge it and respond with a plan; fixes are noted in `CHANGELOG.md` once released.
 
 ## 范围与威胁模型 / Scope
 

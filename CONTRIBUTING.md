@@ -2,11 +2,13 @@
 
 欢迎提交缺陷报告、文档修正和代码贡献。参与讨论与提交贡献即表示同意遵守本项目的[社区行为准则](CODE_OF_CONDUCT.md)。回复时沿用议题或 PR 作者的语言。
 
+本仓库是 **Hotline**（[Qaaxaap/dsh-hotline](https://github.com/Qaaxaap/dsh-hotline)），基于 qishuilalala/dsh-voice-mode 的 MIT 代码。当前基线仍沿用上游包名、插件目录、设置命名空间、HTTP 前缀和缓存路径（dsh-voice-mode / voice-mode）；改名与迁移在后续代码阶段进行。
+
 ## 报告问题
 
 请提供插件与宿主版本、操作系统、浏览器或桌面端版本、复现步骤、期望结果和实际结果。插件版本可在宿主的已安装插件详情查看。进入语音模式后，输入框上方状态条的「复制诊断」可提供构建哈希和运行状态。日志请先删除令牌、对话内容和个人信息，录音或真实模型数据请留在本地。
 
-安全漏洞请使用[私密报告入口](https://github.com/qishuilalala/dsh-voice-mode/security/advisories/new)，不要在公开 issue 中发布可利用细节。
+安全漏洞请使用[私密报告入口](https://github.com/Qaaxaap/dsh-hotline/security/advisories/new)，不要在公开 issue 中发布可利用细节。
 
 ## 本地开发
 

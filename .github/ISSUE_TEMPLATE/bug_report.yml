@@ -8,6 +8,7 @@ body:
       value: |
         感谢反馈！语音问题通常与运行环境（桌面端或浏览器、麦克风权限、扬声器外放/耳机、所选朗读引擎）直接相关，填写下方信息有助于快速复现和定位。
         请勿粘贴任何真实 API Key、访问令牌或私人对话敏感内容。
+        注：本仓库是 Hotline fork，当前安装基线包名与诊断键名仍沿用 dsh-voice-mode；下文版本和日志键名的说明暂未随 fork 改名。
 
   - type: textarea
     id: what-happened

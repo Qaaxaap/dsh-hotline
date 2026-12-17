@@ -2,7 +2,14 @@
 
 本目录保留**当前有效**的产品路线图与近期排期文档。已收口的历史阶段计划、议题专项拆解与早期流程文档统一归档在 [../archive/plans/](../archive/plans/)（说明见 [../archive/README.md](../archive/README.md)）。
 
-## 现行文件
+## Hotline fork
+
+| 文件 | 说明 |
+| --- | --- |
+| [2026-12-17-hotline-plan.md](2026-12-17-hotline-plan.md) | Hotline fork 的改造总计划 |
+| [2026-12-17-fork-infrastructure.md](2026-12-17-fork-infrastructure.md) | Fork 基建审计、改名与发布前待办 |
+
+## 上游基线现行文件
 
 | 文件 | 说明 |
 | --- | --- |
