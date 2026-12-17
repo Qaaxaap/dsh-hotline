@@ -69,6 +69,7 @@ t('lib/index.d.ts 覆盖全部运行时导出与 VoiceSettingsValue 字段且不
   }
   const declaredDeps = new Set([...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.peerDependencies ?? {})])
   for (const [, mod] of dts.matchAll(/from\s+['"]([^'"]+)['"]/g)) {
+    if (mod.startsWith('node:')) continue
     assert.ok(declaredDeps.has(mod), `lib/index.d.ts imports undeclared/dev module ${mod}`)
   }
 })

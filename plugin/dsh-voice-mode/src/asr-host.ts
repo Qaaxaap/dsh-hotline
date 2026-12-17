@@ -1068,8 +1068,11 @@ export function handleAsrRequest(
     if (received > MAX_ASR_BYTES) {
       tooLarge = true
       req.pause?.()
+      // 与 index.ts collectBody 的 M14 修复同口径：413 后必须止读，并在响应 flush 后断流。
+      // 旧实现在 pause 后立刻 resume，请求流继续被读入直到客户端自己停下；大体积/失控上传
+      // 会持续占用连接与读取带宽。destroy 延到 finish 之后，避免客户端只收到截断响应。
+      res.once('finish', () => req.destroy())
       respondJson(res, 413, { code: 'payload_too_large', error: 'pcm payload too large' })
-      req.resume?.()
       return
     }
     chunks.push(c)

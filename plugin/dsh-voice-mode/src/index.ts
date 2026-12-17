@@ -2581,7 +2581,7 @@ export function apply(ctx: Context, config: Config): void {
  */
 const MAX_JSON_BODY = 16 * 1024
 
-function collectBody(
+export function collectBody(
   req: IncomingMessage,
   res: ServerResponse,
   maxBytes: number,
@@ -2613,12 +2613,20 @@ function collectBody(
     if (tooLarge) return
     // 按 Buffer 收集后一次性 UTF-8 解码：隐式 `body += c` 会在多字节字符跨 chunk 时损坏中文。
     const body = Buffer.concat(chunks).toString('utf8')
-    // onBody 可能是 async（如 /preview）；rejection 不得成为未处理错误（响应已由回调内部处理）。
+    // onBody 可能是 async（如 /toggle 的 await warmupSense）。路由回调内部应自行兜住业务错误；
+    // 若仍有异常逃逸，必须记录脱敏日志并在响应尚未发送时补 500——旧实现静默吞掉异常，客户端
+    // 只能等到超时，日志里也没有任何线索。
+    const fail = (error: unknown): void => {
+      console.warn(`[dsh-voice-mode] request handler failed: ${redactSecrets(error)}`)
+      if (!res.writableEnded && !res.destroyed) {
+        respondJson(res, 500, { code: 'internal', error: 'internal error' })
+      }
+    }
     try {
       const r = onBody(body)
-      if (r && typeof r.then === 'function') r.catch(() => {})
-    } catch {
-      // 同步抛已由回调自身兜住；此处仅防漏
+      if (r && typeof r.then === 'function') r.then(undefined, fail)
+    } catch (error) {
+      fail(error)
     }
   })
   req.on('error', () => {
