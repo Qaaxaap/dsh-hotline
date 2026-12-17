@@ -100,7 +100,7 @@ let presetVoiceCache: Record<string, string> | null = null
 async function fetchPresetVoice(presetId: string): Promise<string | null> {
   if (!presetVoiceCache) {
     try {
-      const res = await fetch(`${BASE_PATH}/presets`)
+      const res = await fetch(`${BASE_PATH}/presets`, { signal: AbortSignal.timeout(TOGGLE_TIMEOUT_MS) })
       if (!res.ok) return null
       const data = (await res.json()) as { presets?: Record<string, { voice?: string }> }
       const next: Record<string, string> = {}
@@ -769,6 +769,8 @@ function createAudioEngine(
   stopResumeWatchdog(): void
   /** Issue #78：页面恢复可见/需要时，若上下文非 running 且有在途源，主动恢复并武装看门狗。 */
   recoverIfSuspended(): void
+  /** 释放音频引擎持有的全部资源：在播源、定时器、statechange 监听与 AudioContext（dispose 调用）。 */
+  close(): void
 } {
   // --- 待播放：串行解码，decode 完成即调度（句序天然保持）。 ---
   const pending: PlayFrame[] = []
@@ -789,6 +791,10 @@ function createAudioEngine(
     }
   }
   let ctx: AudioContext | null = null
+  /** 已释放：close() 后再来的异步回调（decode 失败、音频元素事件）不得重建/重播。 */
+  let closed = false
+  /** 保存 statechange 监听函数引用，close() 时按引用摘除（匿名函数无法移除）。 */
+  let stateChangeHandler: (() => void) | null = null
   let duckGain: GainNode | null = null
   let analyser: AnalyserNode | null = null
   let levelBuf: Float32Array<ArrayBuffer> | null = null
@@ -801,6 +807,7 @@ function createAudioEngine(
   const captionQueue: string[] = []
 
   const warm = (): void => {
+    if (closed) return
     if (ctx) {
       void ctx.resume?.()
       return
@@ -824,14 +831,25 @@ function createAudioEngine(
       // Issue #78 补强：挂起可能发生在「调度完成之后」（设备休眠/独占切换），此时没有
       // 新帧来触发 push→warm。监听 statechange，一旦落回非 running 且有在途源就武装看门狗。
       try {
-        ctx.addEventListener?.('statechange', () => {
+        stateChangeHandler = () => {
           if (ctx && ctx.state !== 'running' && (activeSrcs.size > 0 || pending.length > 0)) armResumeWatchdog()
-        })
+        }
+        ctx.addEventListener?.('statechange', stateChangeHandler)
       } catch {
         // 老浏览器/无事件支持：忽略（warm 路径仍覆盖「调度时已挂起」）
+        stateChangeHandler = null
       }
       void ctx.resume?.()
     } catch {
+      // warm 中途失败：已注册的 statechange 监听也要摘除，避免半装配的上下文留下闭包。
+      if (ctx && stateChangeHandler) {
+        try {
+          ctx.removeEventListener?.('statechange', stateChangeHandler)
+        } catch {
+          // ignore
+        }
+      }
+      stateChangeHandler = null
       ctx = null // warm 失败：后续整段走 <audio> 降级
     }
   }
@@ -847,7 +865,7 @@ function createAudioEngine(
    */
   let resumeWatchdog: ReturnType<typeof setInterval> | null = null
   const armResumeWatchdog = (): void => {
-    if (!ctx || ctx.state === 'running' || resumeWatchdog !== null) return
+    if (closed || !ctx || ctx.state === 'running' || resumeWatchdog !== null) return
     const startedAt = Date.now()
     resumeWatchdog = setInterval(() => {
       if (!ctx || ctx.state === 'running' || Date.now() - startedAt > 5000) {
@@ -886,6 +904,7 @@ function createAudioEngine(
   }
 
   const playFallback = (): void => {
+    if (closed) return
     const frame = pending.shift() ?? null
     if (!frame) {
       revokeFallbackUrl()
@@ -1040,6 +1059,7 @@ function createAudioEngine(
 
   return {
     push(frame) {
+      if (closed) return
       // C3 静默播放根治：浏览器会在后台标签页/长时间静音后挂起 AudioContext——此时播放
       // 被正常调度但**无声**（UI 仍显示「朗读中」、字幕照走），真机表现为「AI 回复偶尔
       // 不朗读」。每次入队先尝试 resume（用户已与页面交互过，粘性激活下可即时生效）。
@@ -1086,9 +1106,63 @@ function createAudioEngine(
     },
     /** Issue #78：上下文被挂起且有在途音频时主动恢复（可见性恢复等时机调用）。 */
     recoverIfSuspended() {
+      if (closed) return
       if (ctx && ctx.state !== 'running' && (activeSrcs.size > 0 || pending.length > 0)) {
         void ctx.resume?.()
         armResumeWatchdog()
+      }
+    },
+    close() {
+      if (closed) return
+      closed = true
+      if (resumeWatchdog !== null) {
+        clearInterval(resumeWatchdog)
+        resumeWatchdog = null
+      }
+      clearFallbackGuard()
+      fallbackGen++
+      fallbackBusy = false
+      pending.length = 0
+      captionQueue.length = 0
+      for (const src of activeSrcs) {
+        src.onended = null
+        try {
+          src.stop()
+        } catch {
+          // ignore
+        }
+      }
+      activeSrcs.clear()
+      revokeFallbackUrl()
+      try {
+        fallbackAudio.pause()
+      } catch {
+        // ignore
+      }
+      fallbackAudio.onended = null
+      fallbackAudio.onerror = null
+      fallbackAudio.onplaying = null
+      const closingCtx = ctx
+      const handler = stateChangeHandler
+      stateChangeHandler = null
+      ctx = null
+      duckGain = null
+      analyser = null
+      levelBuf = null
+      nextEndAt = 0
+      if (closingCtx) {
+        if (handler) {
+          try {
+            closingCtx.removeEventListener?.('statechange', handler)
+          } catch {
+            // ignore
+          }
+        }
+        try {
+          void closingCtx.close?.()?.catch?.(() => undefined)
+        } catch {
+          // ignore
+        }
       }
     },
     resetFallback() {
@@ -1481,6 +1555,20 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
     }
   }
 
+  /** TTS 错误 toast 的自动清除（tts-skip / tts-error 共用）：新提示会覆盖旧计时器，dispose 时清。 */
+  let ttsErrorTimer: ReturnType<typeof setTimeout> | null = null
+  const scheduleErrorClear = (msg: string, ms: number): void => {
+    if (ttsErrorTimer) clearTimeout(ttsErrorTimer)
+    ttsErrorTimer = setTimeout(() => {
+      ttsErrorTimer = null
+      if (ui.error === msg) {
+        ui.error = null
+        notify()
+      }
+    }, ms)
+    ;(ttsErrorTimer as unknown as { unref?: () => void })?.unref?.()
+  }
+
   // 页面加载即订阅广播（EventSource 自带断线重连，Q16）。
   const connect = (): void => {
     if (source) return
@@ -1753,12 +1841,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
         ui.ttsNotice = msg
         if (down && p.streak === 2) {
           ui.error = msg
-          setTimeout(() => {
-            if (ui.error === msg) {
-              ui.error = null
-              notify()
-            }
-          }, 8000)
+          scheduleErrorClear(msg, 8000)
         }
         notify()
         debugLog('tts-skip', { text: (p.text ?? '').slice(0, 40), streak: p.streak })
@@ -1777,12 +1860,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
           ui.ttsNotice = failMsg
           ui.error = failMsg
           notify()
-          setTimeout(() => {
-            if (ui.error === failMsg) {
-              ui.error = null
-              notify()
-            }
-          }, 3000)
+          scheduleErrorClear(failMsg, 3000)
         }
       } catch {
         // ignore malformed frame
@@ -2375,9 +2453,17 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
         clearTimeout(noticeTimer)
         noticeTimer = null
       }
+      if (ttsErrorTimer) {
+        clearTimeout(ttsErrorTimer)
+        ttsErrorTimer = null
+      }
       clearCaptionLinger()
       captionPinned = false
       ui.captionLinger = false
+      backchannelHoldUntil = 0
+      refActive = false
+      refChunks.length = 0
+      refTotal = 0
       source?.close()
       source = null
       // Issue #78 边界：卸载时摘除 document 监听、清掉 hold 缓冲与定时器（防热重载累积）。
@@ -2395,6 +2481,11 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any, replayLimits?: 
       } finally {
         skippingAudio = false
       }
+      engine.close()
+      curSentenceId = null
+      curChunks = []
+      curBytes = 0
+      curChunkCount = 0
       listeners.clear()
       audioListeners.clear()
     },
