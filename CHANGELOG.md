@@ -19,6 +19,10 @@
 - **测试与文档**：新增 `listener`、`tools`、`outbound`、`speech-coordinator`、`audio-engine`（按 playbackId 跳过）、`mic-capture`、`echo-reference`、`vad`、`voice-controller`、`host-protocol` 等行为测试；退役旧交互测试；重写根 README、插件中英文 README、CONTEXT、STATE 与执行计划；补充 KWS 模型 Apache-2.0 与 `pinyin-pro` MIT 声明。
 - **兼容补验**：覆盖 DSH `0.3.0-rc.4`（2026-12-23 上游 latest/next）：8 项锚点、host/client 双 typecheck（cordis 4.2.1）与独立 profile 真实端到端验收通过；支持矩阵 2/2/2、CI typecheck 矩阵与每日巡检同步。真实 E2E 发现并修复两处显示缺陷：插件 locale/package 描述仍写旧本地流式链路；设置卡引擎徽标把 DeepSeek 显示为“ASR local · TTS local”。真实 DeepSeek ASR/TTS、`hotline_register`、KWS 真实唤醒、`hotline_speak` 浏览器播放回执与预览/Esc、隐藏页后台播放/打断均已实测，详见 `docs/compat-contract.md` §40 与执行计划。
 
+### 依赖安全
+
+- **axios 内联依赖升级（2026-12-23）**：pnpm audit 与 CI audit job 命中 GHSA-6746-99mh-37fc（axios 1.7.6 至 1.21.0 之前的高危公告：原型污染导致 fetch 信号清理未捕获异常），经 msedge-tts 传递依赖进入。工作区 overrides 下限由 1.20.0 提到 1.21.0（锁文件解析到 1.22.0），重建内联产物与第三方声明；pnpm audit 与 notices 版本检查通过。
+
 ### 变更
 
 - **项目身份与路径改名为 `dsh-hotline`**：根包与插件包名为 `dsh-hotline`，插件目录为 `plugin/dsh-hotline`，Cordis row id 与 host 导出 `name` 为 `hotline`，客户端构建 id 为 `dsh-hotline`，HTTP 前缀为 `/hotline`，设置命名空间与文件为 `hotline` / `hotline.settings.json`，模型缓存为 `~/.cache/dsh-hotline/models`；localStorage、fixture schema、脚本、测试、CI 与文档同步更新。旧 `dsh-voice-mode` 设置不迁移（旧设置文件不读取、不删除），按全新插件处理。`@voice-mode/core` 作为上游随包共享核心保留原名；新增身份一致性守卫 `test/identity-hotline.test.mjs`。
