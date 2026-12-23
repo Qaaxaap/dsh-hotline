@@ -7,6 +7,17 @@
 
 ## [Unreleased]
 
+### v1 产品改造（未发布）
+
+- **语音服务**：默认改用 DSH 官方语音服务 `deepseek-asr` / `deepseek-tts`（`speechToText`/`textToSpeech`），整段识别（120 秒 / 8MiB 上限，语言自动），朗读按字符计费且已提交请求不自动重试；DeepSeek 不可用不自动切换本地/Edge。本地流式 ASR 与本地 TTS 保留为显式可选后端/引擎，`deepseek` 成为默认 TTS 引擎。
+- **唤醒词与路由**：新增本地 KWS（sherpa-onnx zh-en 3M，ModelScope 固定 revision/SHA）与 `pinyin-pro` 关键词生成；仅中文唤醒词，OOV 注册时拒绝；`wakeNames` 支持独占/群发、用户优先、默认目标、后续追问窗口（默认 10 秒）；新增 `hotline_register` 工具。唤醒词与命令连说整句保留；只说唤醒词发送固定文案。
+- **交互重写**：去掉 `toggle/hold/once`、草稿自动发送、文本匹配 `wakeWord`、空闲退出、自动恢复、旧打断档位；保留“唤醒词 / 按住 Ctrl / 点麦克风”。有焦点页识别结果预览约 2 秒（`previewMs`，Esc 取消），无焦点页直接发送；`Esc` 优先取消预览、其次停止朗读、再双击退出。
+- **朗读与打断**：新增 `SpeechCoordinator` 全局串行 TTS 队列与播放回执；`hotline_speak` 阻塞到播放完成或被用户打断（打断返回正常文本）；`interruptMode=open|hold|off`（默认 `open`）；`runningMessageMode=steer|queue|cancel`（默认 `steer`）；打断时从预录环起录下一句并路由给刚才朗读的会话；`ackTimeoutMs` 兜底防永久阻塞；`audio-stop` 按 `playbackId` 局部清理。
+- **浏览器端**：新增 `voice-controller` 与重写 UI：麦克风按钮/右键/`⋯` 菜单、状态条、字幕浮层、目标选择、自动朗读/字幕/状态条开关；一个页面采集，收音页关闭自动换页；后台可继续播放；`backgroundListening` 支持始终待机监听。
+- **设置**：新增 `wakeNames`、`defaultTargetSession`、`asrBackend`、`allowLocalFallback`、`backgroundListening`、`followUpWindowMs`、`previewMs`、`interruptMode`、`runningMessageMode`；默认 `ttsEngine=deepseek`、`readAloud=off`、`senseVoice=false`；删除旧交互设置且不迁移旧 `dsh-voice-mode` 设置；所有设置保存后即时生效。
+- **兼容收窄**：只支持 DSH `>=0.3.0-rc.2 <0.4.0-0`，Node `^24.22.3 || >=26.13.1`；`dsh.client.inject` 9→8（移除 `dsh-client-ui-settings-plugins`）；支持矩阵 1/1/1（`0.3.0-rc.2`），历史 0.1/0.2 证据归档；devShell 改用 Node 24。
+- **测试与文档**：新增 `listener`、`tools`、`outbound`、`speech-coordinator`、`audio-engine`（按 playbackId 跳过）、`mic-capture`、`echo-reference`、`vad`、`voice-controller`、`host-protocol` 等行为测试；退役旧交互测试；重写根 README、插件中英文 README、CONTEXT、STATE 与执行计划；补充 KWS 模型 Apache-2.0 与 `pinyin-pro` MIT 声明。
+
 ### 变更
 
 - **项目身份与路径改名为 `dsh-hotline`**：根包与插件包名为 `dsh-hotline`，插件目录为 `plugin/dsh-hotline`，Cordis row id 与 host 导出 `name` 为 `hotline`，客户端构建 id 为 `dsh-hotline`，HTTP 前缀为 `/hotline`，设置命名空间与文件为 `hotline` / `hotline.settings.json`，模型缓存为 `~/.cache/dsh-hotline/models`；localStorage、fixture schema、脚本、测试、CI 与文档同步更新。旧 `dsh-voice-mode` 设置不迁移（旧设置文件不读取、不删除），按全新插件处理。`@voice-mode/core` 作为上游随包共享核心保留原名；新增身份一致性守卫 `test/identity-hotline.test.mjs`。
@@ -606,7 +617,7 @@ R2 验真轮发现 6 个新 Important（其中 2 个是 R2 修复自身引入的
 
 **修复（文档事实）**
 
-- **ADR-0006 item 3 假断言勘误**：「第一级自动探测仍未实现」→ 已实现（`503e83e`；`asr.ts:1134-1136`，运行时取值消费于 :316-317-302/:903-904-829），一级（已实现）/二级（待真机样本）探测辨析。
+- **ADR-0006 item 3 假断言勘误**：「第一级自动探测仍未实现」→ 已实现（`503e83e`；`asr.ts:1134-1136`（历史时点：文件已删除），运行时取值消费于 :316-317-302/:903-904-829），一级（已实现）/二级（待真机样本）探测辨析。
 - **全 ADR file:line 终态**（42 处刷新，逐处实测）：STATE Q1「ADR 行号全量同步」彻底关闭（锚点口径后于 R11 成文）。
 
 ### Issue #15 R10-R11 最终收尾（2026-10-20，`c4e2c3a`+`7f1b0f4`+`44f8ce6`）

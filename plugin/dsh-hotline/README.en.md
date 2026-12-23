@@ -4,286 +4,151 @@
 [![CI](https://github.com/Qaaxaap/dsh-hotline/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Qaaxaap/dsh-hotline/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/Qaaxaap/dsh-hotline?style=flat-square)](https://github.com/Qaaxaap/dsh-hotline/blob/main/plugin/dsh-hotline/LICENSE)
 
-> This page documents the Hotline baseline (upstream `dsh-voice-mode` v0.7.55). The package name, directory, routes, and settings paths now use `dsh-hotline` / `hotline`. npm publishing is not handled yet; install from source for now.
-
-Full-duplex voice conversation plugin for **DeepSeek Harness (DSH)** across Web and official Desktop: local host-side streaming speech recognition (ASR / STT) into an editable draft, sentence-by-sentence TTS read-aloud with live captions, and instant voice or keyboard barge-in. No extra speech-service API key is required on the default path; the host LLM uses its own configured model and billing.
+A voice hotline for **DeepSeek Harness (DSH)** 0.3.x: keep a DSH page open (it may be in the background), then speak through a wake word, hold `Ctrl`, or click the mic. Speech is sent to the current session or to sessions bound to a wake word. Model replies are spoken by an agent calling `hotline_speak`, or automatically according to settings. Recognition and synthesis default to the official DSH voice services (DeepSeek ASR/TTS); locally only a small wake-word model and an optional VAD remain.
 
 [简体中文](https://github.com/Qaaxaap/dsh-hotline/blob/main/plugin/dsh-hotline/README.md) · **English** · [Changelog](https://github.com/Qaaxaap/dsh-hotline/blob/main/CHANGELOG.md) · [Compatibility Contract](https://github.com/Qaaxaap/dsh-hotline/blob/main/docs/compat-contract.md)
 
-![dsh-hotline full-duplex voice conversation](https://raw.githubusercontent.com/Qaaxaap/dsh-hotline/HEAD/assets/hero-banner.png)
+> v1 differs from the old `dsh-voice-mode`: there are no `toggle/hold/once` modes, auto-sent drafts, text-matching wake words, idle exit, or auto-resume. Old settings are not migrated; first launch uses defaults. npm publishing is not handled yet; install from source.
 
 ---
 
-## Key Capabilities
+## Requirements
 
-- **Host-side streaming speech recognition (ASR / STT)**: runs `zipformer2` streaming recognition and optional `SenseVoice` finalization (punctuation + inverse text normalization) locally via `sherpa-onnx`. Words stream into the composer draft as you speak, split after ~1.5 s of silence, and auto-send after ~1.2 s more quiet (or stay in the draft as dictation when auto-send is off).
-- **Three interaction modes**: **Continuous listening (`toggle`)**, **Push-to-talk (`hold`, via pointer/touch on the mic button or holding `Ctrl` / macOS `⌃ Control`)**, and **One-shot (`once`)** — switchable live from Settings, right-click menu, or touch `⋯` menu.
-- **Five read-aloud TTS engines**: Microsoft Edge online TTS by default; fully offline local Chinese `vits` and bilingual zh+en `kokoro` (103 voices); 7 built-in OpenAI-compatible online presets (with independent per-preset API keys) plus custom endpoints; and Xiaomi MiMo TTS — with automatic 30-second local fallback on remote timeout or failure.
-- **Live caption overlay & compact button UI**: bottom-right caption overlay with 4 font-size tiers, 3 width tiers, mobile safe-area inset handling, and recent 8-sentence history; turning off both the status bar and captions folds all voice indicators, timers, and error badges onto the single mic button.
-- **True barge-in & backchannel yielding**: speaking during playback cancels queued audio and the running turn while salvaging the 250 ms pre-onset speech buffer so initial syllables are not swallowed; short backchannels (`right`, `嗯`, `对`) pause playback for 1.5 s instead of aborting the reply; loudspeaker setups without native echo cancellation automatically degrade to hold-to-interrupt.
-- **Editable post-ASR replacements & wake word**: maintain custom post-recognition replacement rules with hit counters right inside the Settings panel, with optional pre-send LLM typo correction and standby wake-word activation.
+- DSH `0.3.0-rc.2` through `0.3.x` (`engines.dsh: >=0.3.0-rc.2 <0.4.0-0`); DSH 0.1/0.2 are no longer supported.
+- Node.js `^24.22.3` or `>=26.13.1`.
+- The Web profile must enable the official `voice-input` and `read-aloud` bundles and have a DeepSeek sign-in or API key.
+- A browser with `getUserMedia`, Web Audio, and `AudioWorklet` (Chrome / Edge / Firefox / Safari 16+) or the official desktop app. Keep the page open; background capture and playback work, but some browsers restrict background `AudioContext` or mic permission, so allow them in browser settings.
+- `hotline_register` and `hotline_speak` are DSH tools called by agents; no external MCP server is provided.
 
-![Real recording: streaming transcription → pause auto-send → sentence read-aloud with live captions](https://raw.githubusercontent.com/Qaaxaap/dsh-hotline/HEAD/plugin/dsh-hotline/assets/demo-voice-flow.gif)
-
-![Compact UI: all voice states folded into the mic button](https://raw.githubusercontent.com/Qaaxaap/dsh-hotline/HEAD/plugin/dsh-hotline/assets/demo-compact-ui.gif)
-
----
-
-## Installation & Quick Start
-
-**Requirements**: DeepSeek Harness `>=0.1.1-rc.2 <0.4.0-0` (verified across client injection anchors, dual host/client typechecks, and isolated runtime smoke tests from `0.1.1-rc.2` through `0.3.0-rc.3`; dsh 0.3.x itself requires Node 24+), Node.js `>=18.0.0`, and a modern browser supporting `getUserMedia` + Web Audio (Chrome / Edge / Firefox / Safari 16+) or the official DSH Desktop app.
+## Install and build
 
 ```sh
-# Option 1: Install from npm (not published yet; replace "web" with your target profile if needed)
-dsh plugin --profile web add dsh-hotline
-
-# Equivalent via npx when the dsh CLI is not installed globally:
-npx -y @deepseek-ai/dsh plugin --profile web add dsh-hotline
-
-# Option 2: Build and install from source (Node.js 22.18+ on the 22.x line and pnpm 11)
-git clone https://github.com/Qaaxaap/dsh-hotline.git
-cd dsh-hotline/plugin/dsh-hotline
+# From source (build in the plugin directory, then add to the target profile; replace "web" as needed)
+cd plugin/dsh-hotline
 pnpm install --frozen-lockfile
 pnpm run build
 dsh plugin --profile web add .
+
+# Equivalent when the dsh CLI is not installed globally
+npx -y @deepseek-ai/dsh plugin --profile web add .
 ```
 
-Restart the DSH host process after installing or updating the bundle. On first entry into voice mode, the plugin lazily downloads the local recognition models (~160 MB streaming model + optional ~228 MB SenseVoice model, with `.part` resume and live progress in the status bar; users in mainland China can set `modelHost` to `https://hf-mirror.com`, or pre-download via `npm run prefetch` inside the package directory).
+Restart the DSH host after installing or upgrading. The KWS model is downloaded only when a wake word is first used (fixed ModelScope revision, per-file SHA verification, about 5 MB). Local ASR models download only when local ASR is selected or fallback enabled; local TTS models only when a local TTS engine is selected. None of these download otherwise.
 
----
+## Usage
 
-## Gestures & Shortcuts (Windows / Linux vs macOS)
+### Enter and exit
 
-| Action | Windows / Linux | macOS | Behaviour |
-| --- | --- | --- | --- |
-| Enter / exit voice mode | `Ctrl+Shift+V` | `⌃ Control + ⇧ Shift + V` | App-wide toggle (uses `Control` on macOS by default, not `⌘ Command`; customizable or clearable in Settings → Shortcuts) |
-| Toggle from composer | `Alt+Enter` | `⌥ Option + Return` | Toggles voice mode while focused in the chat composer without inserting a newline; leaves `Ctrl/⌘ + Enter` intact for sending |
-| Continuous listening (`toggle`) | Speak directly; hold `Ctrl` to send now | Speak directly; hold `⌃ Control` to send now | Splits into draft after ~1500 ms silence and auto-sends after ~1.2 s more quiet; hold `Ctrl` / `⌃ Control` ≥250 ms while speaking to send immediately on release |
-| Push-to-talk (`hold`) — pointer/touch | Hold the mic button, release to send | Hold the mic button, release to send | From idle, **hold the mic button directly to start recording**, release to send, and voice mode auto-exits once the reply finishes; swipe up or press `Esc` to cancel |
-| Push-to-talk (`hold`) — keyboard | Hold `Ctrl` (≥220 ms) | Hold `⌃ Control` (≥220 ms) | While voice mode is active, hold `Ctrl` / `⌃ Control` to record continuously and release to send; `Esc`, window blur, or pressing another key combo cancels the segment |
-| One-shot (`once`) | Speak one turn; auto-exits after reply | Speak one turn; auto-exits after reply | Turns off the mic after sending and exits once read-aloud finishes; holding mic or `Ctrl` / `⌃ Control` during playback interrupts and resumes listening |
-| Interrupt / stop reading | Speak / hold `Ctrl` / `Esc` | Speak / hold `⌃ Control` / `Esc` | Under `auto`, speaking interrupts immediately; under `manual` (or `detect` without native AEC), hold mic or `Ctrl` / `⌃ Control` during playback; `Esc` stops reading, double-`Esc` exits |
-| Quick settings menu | Right-click mic button (or Menu key) | Right-click / two-finger click mic | On touch devices, tap `⋯` next to the mic (or 450 ms idle long-press outside `hold` mode) to switch modes, read-aloud scope, captions, status bar, and auto-send |
+- `Ctrl+Shift+V` (`Control+Shift+V` on macOS), `Alt+Enter` (`Option+Return` on macOS) in the composer, or clicking the mic: enter voice mode. Press the same shortcut again, double-press `Esc`, or click the mic to exit.
+- Entering voice mode makes the current session the default target and the first voice target; switching the visible page later does not change the default target.
+- With “always-on standby listening” (`backgroundListening`) enabled and at least one wake word configured, wake words are also listened for outside voice mode. When off, exiting voice mode or closing the DSH page stops listening.
 
----
+### Speaking
 
-## Settings Panel & Full 36-Key Reference
+- **Speak directly**: in voice mode (when there are no wake words) or inside a follow-up window. If a DSH page has focus, the final text is previewed for about 2 seconds and `Esc` cancels sending; without focus the message is sent immediately.
+- **Wake word**: say a registered Chinese wake word followed by a command; the whole sentence, including the wake word, goes to the bound sessions. Saying only the wake word sends the fixed Chinese message `（用户只说了唤醒词“A”，没有说具体内容，可能希望你继续）`. Unknown or unbound wake words show a notice and send nothing.
+- **Hold `Ctrl` to talk**: only while a DSH page has focus. After about 180 ms it starts recording; release sends immediately; pressing another key (such as `Ctrl+C`) or losing focus cancels. Unless `interruptMode=off`, holding `Ctrl` is also the manual interrupt key.
+- **Interrupt (`interruptMode`)**: default `open`; during playback, two consecutive frames judged as speech above the echo floor stop playback and start recording the next utterance, routed to the sessions that were speaking. `hold` interrupts only while holding `Ctrl`; `off` disables open-mic interruption. `Esc` with focus stops playback.
+- **Stop**: stops playback and clears the queue without recording; requires a focused page.
+- **Follow-up window**: after a wake word or send, a 10-second window (`followUpWindowMs`) allows speaking without another wake word, still routed to the current target or the session that just spoke; after the window it returns to standby.
+- **Preview**: only a focused page shows the final text. `Esc` first cancels a pending preview, then stops playback, and a double `Esc` exits voice mode.
 
-**Universal entry on every DSH version: Settings → Voice Mode**. Secondary entry points by host version:
+### Wake words and routing
 
-- `dsh <= 0.1.5`: Settings → Plugins → Plugin config → Voice Mode
-- `dsh >= 0.1.6-alpha`: Left sidebar **Plugins** → installed `dsh-hotline` → "Voice Mode" card on its detail page (on `0.1.7+`, values persist in `$DSH_HOME/hotline.settings.json` with `0600` permissions; to reset to defaults, replace its content with `{}` rather than deleting the file)
+- In Settings → Voice Mode, add/edit/delete wake words, choose `exclusive` (one session) or `group` (multiple sessions), and bind sessions. Agents can also register names with `hotline_register`. User settings take precedence over agent registration choices.
+- Re-binding an exclusive name automatically unbinds the old session; a group name sends the same message to all bound sessions. If a user creates a name without choosing bindings, an agent may bind it later; an explicit empty binding saved by the user stays empty.
+- Choose the default target in the mic right-click/`⋯` menu or Settings; it is fixed and does not follow the visible page. Unmatched speech goes to the default target.
+- Chinese wake words are converted to initial/final tokens with `pinyin-pro`, then checked against the KWS `tokens.txt`. Unconvertible or OOV names are rejected, so the native KWS never exits on an invalid keyword. v1 does not support English names or per-word training.
 
-![Redesigned 4-tab Settings Panel](https://raw.githubusercontent.com/Qaaxaap/dsh-hotline/HEAD/plugin/dsh-hotline/assets/settings-panel.png)
+### Read-aloud and tools
 
-### Settings Reference (36 Keys)
+- Default `readAloud=off`: only `hotline_speak` speaks. `voice` reads replies in sessions that received voice messages; `always` reads model replies in every session.
+- `hotline_speak` uses the Hotline TTS engine, global serial queue, captions, and interruption rules. Multiple sessions/tool calls queue and play one at a time. The call blocks until playback finishes or the user interrupts; an interruption clears unplayed sentences and returns a normal “interrupted by the user” result, not an error.
+- Default `ttsEngine=deepseek`: voice follows DSH settings (`stella` / `tide`), rate is fixed, billing is per character, and submitted requests are not retried. If DeepSeek is unavailable, it fails with a notice instead of switching to Edge or local engines; choose another engine explicitly.
+- Other engines remain available: `edge`, local `vits`, local `kokoro`, OpenAI-compatible servers, and Xiaomi MiMo.
+- Ack fallback: if the target page does not ack playback, `hotline_speak` waits up to 5 minutes (internal `ackTimeoutMs`) and then fails as a playback failure.
+
+### Browser and pages
+
+- One DSH page captures the microphone. If it closes or stops being the capture page, another open page takes over; when all pages close, listening stops and voice mode exits.
+- In voice mode `Esc` stops playback; stop/interrupt require page focus. In the background, interrupt by speaking or use a wake word. Background audio can continue playing, subject to browser autoplay policies.
+- `audio-stop` with a `playbackId` clears only that utterance; it does not stop other playing content.
+
+## Settings panel and full key reference
+
+Entry: Settings → Voice Mode. On 0.3.x the plugin registers `settings.section`, `settings.plugin.item`, and `plugins.bundle.config`. Settings are stored in `$DSH_HOME/hotline.settings.json` (mode 0600; to reset, write `{}` instead of deleting the file). All settings apply immediately; local ASR/KWS/TTS models download and load lazily when needed.
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `ttsEngine` | `edge` | Read-aloud engine: `edge` Microsoft online (default) / `vits` local Chinese / `kokoro` local zh+en / `openai` OpenAI-compatible server / `mimo` Xiaomi MiMo; **applies live** |
-| `kokoroModel` | `int8` | Kokoro model precision: `int8` (default, ~109 MB, CPU-friendly) / `fp32` (~311 MB, higher fidelity); shares 103 voices; **applies live** |
-| `voice` | per engine | Voice id: 5 VITS speakers; 103 Kokoro voices (dropdown + ◀▶ stepper, popular male voices `62/68/75/76` pinned); 322 Edge voices; inline "Preview" button synthesizes a sample live; **applies live** |
-| `rate` | `1.1` | Playback speed multiplier (`0.5` slow – `2.0` fast); **applies live** |
-| `interruptLevel` | `0` | Barge-in sensitivity (host VAD frame count + echo gate): `0` high threshold (3 frames) / `1` medium (2 frames) / `2` low (1 frame) |
-| `bargeInMode` | `detect` | Barge-in mode: `detect` probes native browser echo cancellation (falls back to hold-to-interrupt during playback when inactive) / `auto` speak-to-interrupt (headphones) / `manual` hold mic or `Ctrl` to interrupt (loudspeakers) |
-| `echoGateDb` | `6` | Fallback echo-gate threshold (`3`–`12` dB) used only when native AEC is unavailable |
-| `silenceMs` | `1500` | Silence duration in milliseconds (`500`–`30000`) that ends a spoken sentence |
-| `idleTimeoutMinutes` | `5` | Minutes of inactivity before auto-exiting voice mode (`1`–`120`; playback and running turns renew activity, capped at 2 hours) |
-| `modelHost` | empty (official) | Model download mirror override (e.g. `https://hf-mirror.com` for mainland China); applies on the next download attempt |
-| `autoSend` | `true` | Auto-send after silence (consecutive segments join into one message); when off, transcripts stay in the draft (holding `Ctrl` or releasing in `hold` still sends); **applies live** |
-| `autoResume` | `false` | Automatically re-enter voice mode when switching back to your last active voice session (off by default) |
-| `mode` | `toggle` | Interaction mode: `toggle` continuous listening / `hold` push-to-talk / `once` single turn then auto-exit; **applies live** |
-| `readAloud` | `voice` | Read-aloud scope: `voice` only in voice mode / `always` all replies in the visible session (including typed prompts) / `off` never; **applies live** |
-| `showStatusBar` | `true` | Show the voice status bar above the composer; when off, indicators fold onto the mic button; **applies live** |
-| `showCaptions` | `true` | Show the floating live caption overlay during playback; **applies live** |
-| `shortcut` | `Ctrl+Shift+V` | App-wide shortcut to enter/exit voice mode (modifier + letter/digit/Enter/Space/Tab; supports live recording in Settings, empty = disabled); **applies live** |
-| `composerShortcut` | `Alt+Enter` | Shortcut to toggle voice mode while focused in the composer (`Option+Return` on macOS, no newline inserted, empty = disabled); **applies live** |
-| `wakeWord` | empty (off) | Standby wake word (e.g. `你好小D`, 3–4 chars recommended): active in `toggle` standby only, can be spoken continuously with the command (prefix stripped), resets to standby after each utterance or barge-in |
-| `toolBeep` | `false` | Play a short subtle beep when the agent invokes a tool (off by default) |
-| `spokenFormat` | `true` | Inject a spoken-style prompt ("short natural sentences, no Markdown formatting") into active hotline replies only; **applies live** |
-| `senseVoice` | `true` | Re-transcribe finalized segments with SenseVoice for punctuation and ITN (disabling saves ~228 MB of model downloads and uses streaming zipformer only) |
-| `senseITN` | `true` | SenseVoice inverse text normalization (normalizes spoken numbers, dates, and currencies) |
-| `openaiPreset` | empty (manual) | Built-in online TTS preset: `siliconflow-cosyvoice2` / `siliconflow-fish` / `openrouter-openai` / `openai-official` / `groq-playai` / `selfhosted-kokoro` / `selfhosted-vllm` (or `custom`); **applies live** |
-| `openaiBaseUrl` | empty (preset/config) | Online TTS base URL override (priority: settings panel > preset > bundle config); **applies live** |
-| `openaiModel` | empty (preset/config) | Online TTS model override (same priority as `openaiBaseUrl`); **applies live** |
-| `openaiApiKey` | empty (config fallback) | Global fallback API key for OpenAI-compatible TTS (`0600` host-only storage, never returned to the browser); **applies live** |
-| `openaiApiKeys` | `{}` | Per-preset API key map (`{presetId: key}` stored host-side; switching presets automatically switches keys without 401 mismatches; API exposes booleans only); **applies live** |
-| `mimoApiKey` | empty (config fallback) | Dedicated Xiaomi MiMo API key (`api-key` header, isolated from OpenAI keys, host-only `0600` storage); **applies live** |
-| `asrReplacements` | `[]` | Post-ASR replacement rules `[{from:[misheard], to:target}]` (up to 200 rules / 12 KB, rewrites partials and finals with hit counters); **applies live** |
-| `captionFontSize` | `0` | Caption font-size tier: `0`=12px / `1`=14px / `2`=18px / `3`=24px |
-| `captionMaxWidth` | `1` | Caption max-width tier: `0`=50vw / `1`=70vw / `2`=90vw |
-| `backchannelYield` | `true` | Backchannel yielding: short acknowledgements during playback pause TTS briefly instead of triggering a hard barge-in |
-| `yieldMs` | `1500` | Backchannel yield window in milliseconds (`500`–`3000`) before playback resumes automatically |
-| `bargeInSalvage` | `true` | Barge-in speech salvage: merges 250 ms pre-onset audio from the playback ring buffer into the new ASR segment so initial words are preserved |
-| `llmCorrect` | `false` | Optional pre-send LLM pass to fix homophones/typos/punctuation using the host's configured model (falls back to raw transcript on error or timeout) |
+| `ttsEngine` | `deepseek` | Read-aloud engine: `deepseek` (default, via DSH `deepseek-tts`, billed per character, no retry) / `edge` / `vits` / `kokoro` / `openai` / `mimo`; DeepSeek ignores `voice`/`rate` |
+| `kokoroModel` | `int8` | Kokoro precision: `int8` (~109 MB) / `fp32` (~311 MB); loaded only for `kokoro` |
+| `voice` | `zh-CN-XiaoxiaoNeural` | Voice for non-DeepSeek engines: VITS speaker / Kokoro voice / Edge ShortName / OpenAI-compatible text |
+| `rate` | `1.1` | Speech rate for non-DeepSeek engines (0.5–2.0) |
+| `asrBackend` | `deepseek` | Recognition backend: `deepseek` (default, DSH `deepseek-asr`) or `local` (local streaming zipformer2) |
+| `allowLocalFallback` | `false` | Fall back to local ASR when DeepSeek ASR fails; off by default |
+| `backgroundListening` | `false` | Always-on standby listening; requires a wake word, otherwise no capture |
+| `followUpWindowMs` | `10000` | Follow-up window in ms (1000–60000) |
+| `previewMs` | `2000` | Preview duration on a focused page in ms (0–10000; 0 sends directly) |
+| `interruptMode` | `open` | Open-mic interruption: `open` / `hold` (Ctrl only) / `off` |
+| `runningMessageMode` | `steer` | Voice message while an agent runs: `steer` next step / `queue` after the turn / `cancel` cancel the turn then send |
+| `wakeNames` | `[]` | Wake-word list (name, type, bound sessions, sources); managed in Settings or `hotline_register` |
+| `defaultTargetSession` | empty | Default target session; set to the current session when entering voice mode, not changed by page switches |
+| `silenceMs` | `1500` | Endpoint silence in ms (500–30000); hold-to-talk sends immediately without waiting |
+| `echoGateDb` | `6` | dB by which residual peak must exceed the echo floor for open-mic interruption (3–12) |
+| `modelHost` | empty (official) | Model download host override; custom hosts require `allowCustomModelHost` |
+| `readAloud` | `off` | Auto read-aloud: `off` only `hotline_speak` / `voice` voice-target sessions / `always` model replies in all sessions |
+| `showCaptions` | `true` | Caption overlay during playback |
+| `showStatusBar` | `true` | Status bar above the composer; when off, state folds into the mic button |
+| `captionFontSize` | `0` | Caption size: 0=12px / 1=14px / 2=18px / 3=24px |
+| `captionMaxWidth` | `1` | Caption width: 0=50vw / 1=70vw / 2=90vw |
+| `shortcut` | `Ctrl+Shift+V` | Enter/exit voice mode shortcut; empty disables |
+| `composerShortcut` | `Alt+Enter` | Toggle shortcut inside the composer; empty disables |
+| `toolBeep` | `false` | Tool-call beep |
+| `spokenFormat` | `true` | Speak Markdown/code blocks as natural spoken text |
+| `bargeInSalvage` | `true` | Barge-in salvage: prepend the pre-roll seed to the new utterance; off disables the pre-roll ring |
+| `backchannelYield` | `true` | Short backchannel yield setting (reserved) |
+| `yieldMs` | `1500` | Yield window in ms (reserved, 500–3000) |
+| `llmCorrect` | `false` | Lightweight host-LLM typo/punctuation correction before sending; falls back to raw text |
+| `asrReplacements` | `[]` | Post-recognition replacement rules `[{from:[...],to:'...'}]` (max 200 rules / 12 KB) |
+| `senseVoice` | `false` | Local ASR only: enable SenseVoice finalization (~228 MB); off by default |
+| `senseITN` | `true` | Local SenseVoice inverse text normalization |
+| `openaiPreset` | empty | OpenAI-compatible TTS preset; empty = manual; `OPENAI_PRESETS` in `src/tts-openai.ts` is authoritative |
+| `openaiBaseUrl` | empty | OpenAI-compatible endpoint override; settings > preset > config file |
+| `openaiModel` | empty | OpenAI-compatible model override |
+| `openaiApiKey` | empty | Global fallback key for online TTS; stored 0600 on the host, only booleans returned, never echoed |
+| `openaiApiKeys` | `{}` | Per-preset key map; only booleans returned |
+| `mimoApiKey` | empty | Xiaomi MiMo key; never echoed |
 
-**Four effect-timing tiers**: ① **Immediate** (shortcuts, interaction mode, read-aloud scope, auto-send, caption/status-bar toggles, TTS engine/preset/keys/voice/rate, replacement rules, spoken-format prompt, model mirror) ② **Next recognition** (SenseVoice finalization, ITN) ③ **Next utterance** (silence threshold) ④ **Next hotline entry** (barge-in sensitivity/mode, echo gate, auto-resume, wake word, tool beep, caption dimensions, yielding/salvage, LLM correction, idle timeout). Pending changes display a banner at the top of the settings card showing their **current effective values**.
+**Migration**: old `dsh-voice-mode` settings are not read, deleted, or migrated. `mode`, old `wakeWord`, `autoSend`, `autoResume`, `idleTimeoutMinutes`, `interruptLevel`, and `bargeInMode` are removed. First launch uses defaults.
 
-### Local Voices & Common Edge Voices
+## Permissions, privacy, and security
 
-> **Official Desktop (Electron) note**: Electron's V8 sandbox disallows external native buffers used by Kokoro's addon, so the plugin automatically spawns a system Node.js (`>=18` on `PATH`, or pointed to by `HOTLINE_NODE`) for local `kokoro`. If standalone Node.js is not installed, use `edge` or pure-WASM local `vits`.
-
-- **Local VITS (Chinese, 5 speakers)**: `suyingxue`, `gunian`, `fushiyu`, `bingjiao`, `bazong`
-- **Local Kokoro (zh+en bilingual, 103 voices)**: pinned male voices `62`, `68`, `75`, `76`; common Mandarin female voices `48` (`zf_xiaobei`), `49` (`zf_xiaoni`), `50` (`zf_xiaoxiao`), `51` (`zf_xiaoyi`)
-- **Common Edge ShortNames** (run `node scripts/list-voices.mjs` in the package directory to list all 322 voices):
-
-| Edge ShortName | Description |
-| --- | --- |
-| `zh-CN-XiaoxiaoNeural` | Xiaoxiao · Mandarin Female (default) |
-| `zh-CN-XiaoyiNeural` | Xiaoyi · Mandarin Female |
-| `zh-CN-YunxiNeural` | Yunxi · Mandarin Male |
-| `zh-CN-YunjianNeural` | Yunjian · Mandarin Male |
-| `zh-CN-YunyangNeural` | Yunyang · Mandarin Male |
-| `zh-CN-liaoning-XiaobeiNeural` | Xiaobei · Northeastern Mandarin Female |
-| `zh-HK-HiuMaanNeural` | HiuMaan · Cantonese Female |
-| `zh-TW-HsiaoYuNeural` | HsiaoYu · Taiwanese Mandarin Female |
-| `en-US-AriaNeural` | Aria · English Female |
-| `en-US-GuyNeural` | Guy · English Male |
-
----
-
-## Advanced YAML Configuration (`settings.yaml` / `cordis.patch.yml`)
-
-In addition to configuring everything in the GUI Settings panel, you can seed defaults in your host configuration (`enabled`, `cacheDir`, and `allowLan` are host-config-only; runtime settings prioritize the GUI Settings file):
-
-### OpenAI-Compatible TTS (`ttsEngine: openai`)
-
-```yaml
-- id: hotline
-  name: dsh-hotline
-  config:
-    enabled: true
-    ttsEngine: openai
-    voice: vivian
-    openaiTts:
-      baseUrl: http://127.0.0.1:8091/v1
-      apiKey: ''
-      apiKeys:
-        siliconflow-cosyvoice2: ''
-        openrouter-openai: ''
-        openai-official: ''
-      model: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
-      voice: vivian
-      responseFormat: mp3
-      timeoutMs: 8000
-      fallback: kokoro
-      fallbackVoice: zf_xiaobei
-      instructions: ''
-```
-
-### Xiaomi MiMo TTS (`ttsEngine: mimo`)
-
-Xiaomi MiMo uses `POST /v1/chat/completions` audio output with an `api-key` header and keeps its credential strictly isolated from `openaiTts` (official docs: <https://mimo.mi.com>):
-
-```yaml
-- id: hotline
-  name: dsh-hotline
-  config:
-    ttsEngine: mimo
-    voice: 冰糖
-    mimoTts:
-      apiKey: ''
-      baseUrl: https://api.xiaomimimo.com/v1
-      model: mimo-v2.5-tts
-      voice: mimo_default
-      instructions: ''
-      responseFormat: wav
-      timeoutMs: 8000
-      fallback: kokoro
-      fallbackVoice: zf_xiaobei
-```
-
-### Post-ASR Replacement Rules (`asrReplacements`)
-
-Editable live in **Settings → Voice Mode → Advanced → Recognition replacements** (applies immediately), or seeded in YAML:
-
-```yaml
-- id: hotline
-  name: dsh-hotline
-  config:
-    asrReplacements:
-      - from: [ski男, ski 男]
-        to: Sakina
-```
-
-Rules starting or ending with ASCII letters/digits match whole words only (`sina` will not alter `Sinatra`), while CJK rules match longest-first substrings in a single pass across partial captions, composer drafts, and wake-word checks.
-
----
-
-## Architecture & Host HTTP Routes
-
-![dsh-hotline architecture diagram](https://raw.githubusercontent.com/Qaaxaap/dsh-hotline/HEAD/plugin/dsh-hotline/assets/architecture.svg)
-
-- **Single-active session isolation**: only the session referenced by `activeVoiceSession` engages ASR/TTS; all other sessions pass through `llm/stream` with zero overhead.
-- **Lossless stream tap**: observes final answer `text-delta` chunks without blocking chat rendering, skipping reasoning blocks, tool calls, and fenced code blocks.
-- **Epoch invalidation**: every barge-in increments the per-session queue epoch and aborts in-flight synthesis so stale audio frames never play.
-
-| Host HTTP Route | Description |
-| --- | --- |
-| `GET /hotline` | Health check returning `{ok, name, enabled, active}` |
-| `GET /hotline/stream` | SSE stream for audio chunks, session mode sync, model download progress, and error codes |
-| `POST /hotline/toggle` | Enter or exit voice mode (validates session existence and tab ownership) |
-| `POST /hotline/asr` | Accepts `16kHz` mono `Float32` PCM deltas and returns streaming transcripts, finals, or VAD speech flags |
-| `POST /hotline/cancel` | Invalidates the TTS queue and optionally cancels the running agent turn |
-| `POST /hotline/preview` | Isolated one-shot voice synthesis preview |
-| `POST /hotline/correct` | Pre-send LLM transcript correction (falls back to original text on failure/timeout) |
-| `GET /hotline/config` | Client bootstrap configuration snapshot |
-| `GET /hotline/voices` | Available voice catalog |
-
----
-
-## Install, Enable & Uninstall
-
-| Stage | Operation |
-| --- | --- |
-| Install | `dsh plugin --profile web add dsh-hotline` (`web` = your profile name; the profile is initialised on first use) |
-| Enable | Restart or reload the host, then configure under Settings → Voice Mode. Voice mode is off by default and never changes host behaviour silently |
-| Upgrade | Re-run `add` with the target version; browser-side changes apply on page reload, host-side changes need a host restart |
-| Uninstall | `dsh plugin --profile web remove dsh-hotline`, then restart the host. To remove all traces also delete `$DSH_HOME/hotline.settings.json` and the model cache (`~/.cache/dsh-hotline/`, or `%LOCALAPPDATA%\dsh-hotline\` on Windows) |
-| Rollback | Reinstall the previous version (`add dsh-hotline@<previous>`) and restart; the settings overlay is plain JSON and reads back directly |
-
-The plugin declares only a `prepack` script (used when packaging from source); installing or removing it runs no lifecycle scripts.
-
-## Permissions, Privacy & Security
-
-| Capability | Plugin Behaviour | Data Destination |
-| --- | --- | --- |
-| **network** | `edge` sends spoken reply text to Microsoft's Read Aloud service; `openai` / `mimo` send spoken text to your selected preset or custom endpoint; local `vits` / `kokoro` synthesize completely offline after downloading SHA256-pinned models from Hugging Face (or your configured mirror); `/hotline/*` binds to host loopback by default | Microphone audio goes only to your connected DSH host for local ASR (no cloud ASR). Chat prompts follow your host LLM setup |
-| **fs-read / fs-write** | Reads/writes the model cache (`~/.cache/dsh-hotline/models/` on macOS/Linux, `%LOCALAPPDATA%\dsh-hotline\models\` on Windows) and `$DSH_HOME/hotline.settings.json` (`0600`); **never accesses workspace files** | Local machine |
-| **shell (child process)** | Runs local TTS in a dedicated `child_process.fork` worker; under Electron desktop, probes system Node.js for Kokoro; **never interpolates shell strings or user input** | Local machine |
-| **env** | Reads path/runtime environment variables (`DSH_HOME`, `LOCALAPPDATA`, `PATH`, optional `HOTLINE_NODE`) | Local machine |
-
-- In Voice Mode, select **Copy diagnostics** in the status bar above the chat input. To show the bar, use **Settings → Voice Mode → Display & interaction**. The snapshot includes a build hash, runtime state, selected settings, and any available stage timings. It contains no audio or transcript text. The plugin sends no telemetry.
-- API keys are stored host-only (`0600`) and never returned to browsers; third-party notices for bundled code are listed in [THIRD_PARTY_NOTICES.md](https://github.com/Qaaxaap/dsh-hotline/blob/main/plugin/dsh-hotline/THIRD_PARTY_NOTICES.md), and vulnerability reporting is documented in [SECURITY.md](https://github.com/Qaaxaap/dsh-hotline/blob/main/SECURITY.md).
-- Downloaded speech models from the [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) ecosystem remain under their upstream model licenses (not covered by this package's MIT license).
-
----
+- Only loopback (`127.0.0.1` / `::1`) is accepted; state-changing endpoints check same-origin and `Sec-Fetch-Site`, and are rate limited. LAN exposure requires explicit `allowLan` at the operator's risk.
+- Voice audio is uploaded only to the local DSH host, which calls DeepSeek ASR/TTS. It is not sent to other third parties unless you choose Edge/OpenAI/MiMo. The plugin stores no audio files.
+- Secrets are written to the host's 0600 settings file; `/settings` and `/config` never return plaintext. Logs are English and redacted.
+- The KWS model comes from `pkufool/icefall-kws-zipformer-zh-en-3M-2025-12-20` (Apache-2.0) with a fixed revision and SHA verification; downloads are constrained by the model host allowlist and redirect checks.
+- No external MCP server, system-wide global hotkeys, or floating overlay are provided.
 
 ## Troubleshooting
 
-| Symptom | Resolution |
-| --- | --- |
-| Clicking mic shows permission denied | Allow microphone access in the browser address bar (or iOS Settings → Safari → Microphone); non-loopback origins require `HTTPS` |
-| Model download is slow or stalls | Downloads resume automatically via `.part` files; in mainland China set `modelHost` to `https://hf-mirror.com` in Settings → Advanced |
-| Unsure how to trigger push-to-talk | From idle, **hold the mic button directly**; for keyboard push-to-talk, enter voice mode first and hold **`Ctrl` (bottom-left `⌃ Control` on macOS, not `⌘ Command`)** for ≥220 ms until the status bar shows recording |
-| Default Edge TTS has no audio | Edge relies on Microsoft's online service; switch to offline local `vits` / `kokoro` or a configured online preset in Settings → Read-aloud (`0.7.23` and earlier are deprecated due to an upstream handshake change — upgrade to latest) |
-| Desktop Kokoro asks for Node.js | Install Node.js `>=18` on system `PATH` (or set `HOTLINE_NODE`) and restart the desktop app, or switch to `vits` / `edge` |
-| Loudspeaker echo interrupts playback | Default `detect` switches to hold-to-interrupt when native AEC is absent; you can also set `bargeInMode` to `manual` or `interruptLevel` to `0` |
-| Wake word does not trigger | Ensure interaction mode is `toggle` (`hold` disables wake word); after each utterance or barge-in the session returns to standby — check the live standby transcript in the status bar |
+- **No microphone / “could not enter voice mode”**: allow microphone permission, focus the DSH page, and enable the `voice-input` bundle.
+- **Recognition fails**: `asr_not_ready`, `asr_sign_in_required`, `asr_service_missing`, etc. appear in the status bar. Check DeepSeek sign-in/API key and DSH voice-input settings. If needed, set `asrBackend=local` or enable `allowLocalFallback`.
+- **No read-aloud**: default `readAloud=off`; only `hotline_speak` speaks. Ensure the DSH `read-aloud` bundle is enabled and `deepseek-tts` is selected; other engines must be selected explicitly and downloaded.
+- **Self-interruption**: on speakers without native browser AEC, set `interruptMode=hold` or `off`, or use headphones.
+- **Wake word does not work**: check that a valid Chinese wake word exists and KWS is ready; without wake words use shortcuts or hold Ctrl. Download progress and failures appear in the settings card and status bar.
+- **Mixed-version banner**: after upgrading the plugin, reloading the page without restarting the host leaves client and host build tags mismatched; restart the DSH host.
 
----
-
-## Development & License
-
-Use Node.js 22.18+ on the 22.x line and pnpm 11 for local development. See the [contribution guide](https://github.com/Qaaxaap/dsh-hotline/blob/main/CONTRIBUTING.md#本地开发) for the full workflow.
+## Development
 
 ```sh
 cd plugin/dsh-hotline
 pnpm install --frozen-lockfile
-pnpm run check:lib-drift  # check committed bundles before build overwrites lib
-pnpm run build            # builds lib/index.js, lib/index.d.ts, lib/client.js, and workers
-pnpm run typecheck        # dual host + browser TypeScript checks
-pnpm test                 # unit tests, structure guards, and doc-consistency gates
+pnpm run build
+pnpm test
+# repository root
+just check
 ```
 
-Released under the [MIT License](https://github.com/Qaaxaap/dsh-hotline/blob/main/plugin/dsh-hotline/LICENSE). Hotline is derived from [qishuilalala/dsh-voice-mode](https://github.com/qishuilalala/dsh-voice-mode) (MIT), with early foundations derived from [haoku123/dsh-voice](https://github.com/haoku123/dsh-voice) (MIT).
+Tests use fake `speechToText`/`textToSpeech`, a fake KWS backend, and fake browser audio; they do not call paid APIs or download large models. Real DeepSeek, real microphones, and real Firefox background behavior are manual acceptance checks.
+
+License: MIT. Attribution and third-party notices: [ACKNOWLEDGMENTS.md](https://github.com/Qaaxaap/dsh-hotline/blob/main/ACKNOWLEDGMENTS.md), [NOTICE](https://github.com/Qaaxaap/dsh-hotline/blob/main/NOTICE), [THIRD_PARTY_NOTICES.md](https://github.com/Qaaxaap/dsh-hotline/blob/main/plugin/dsh-hotline/THIRD_PARTY_NOTICES.md).

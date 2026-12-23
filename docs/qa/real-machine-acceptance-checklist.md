@@ -174,7 +174,7 @@
   3. 观察 AI 是否立即停止 + 1.5s 内新内容不播
 - **预期**：当前句立即停止；1.5s 内保持静音（不读新内容）；用户说新内容 → AI 收 + 取消回合
 - **失败信号**：AI 继续朗读完整长段 / 1.5s 后直接接着读 / 「嗯」未生效
-- **回退**：检查 `src/asr.ts:59 matchBackchannel` + `src/client.tsx` 帧守卫（`backchannelHoldUntil` 让位窗口内丢弃 TTS 帧）+ `src/client.tsx` 的 `setBackchannelHold` 调用点（方法定义在 `:1647`）
+- **回退**：检查 `src/asr.ts:59 matchBackchannel` + `src/client.tsx`（历史时点：符号已移除） 帧守卫（`backchannelHoldUntil` 让位窗口内丢弃 TTS 帧）+ `src/client.tsx` 的 `setBackchannelHold`（历史时点：符号已移除）调用点（方法定义原在 `:1647`）
 - **时间**：2 分钟
 
 ### [ ] 5.2 hardBreak 真打断优先于让位
@@ -326,7 +326,7 @@
   4. 关掉 A（焦点标签页）→ 在 B 再发一条消息
 - **预期**：同一会话多标签页**只有焦点标签页出声**，不叠播；关掉焦点标签页后焦点被清空（该页不再替它朗读）
 - **失败信号**：两个标签页同时出声 / 关掉焦点页后仍在朗读 / **切标签页后 `readAloud=always` 突然不再朗读**（= SSE 去重的焦点保持不变量被破坏，见 CHANGELOG `[Unreleased]` 复核新发现 ②）
-- **回退**：检查 `src/index.ts` 的 `POST /hotline/focus` 路由 + `src/index.ts` 的 `focusedSessionId` / `focusedTabId` 焦点归属
+- **回退**：检查 `src/index.ts`（历史时点：符号已移除） 的 `POST /hotline/focus` 路由 + `src/index.ts` 的 `focusedSessionId` / `focusedTabId` 焦点归属
 - **时间**：3 分钟
 
 ### [ ] 8.4 说完就关 `mode:once`（**L1 核心必过**，PR #16 主特性）
@@ -337,7 +337,7 @@
   3. 观察是否自动退出语音模式
 - **预期**：一句话发出即关麦（**保留语音会话以朗读回复**）；回合结束 + host 朗读队列排空（新 `tts-idle` 事件）+ 本地播完 + 稳定 1.2s 后**自动退出语音模式**；关闭自动发送时说完这一段即退出、文字留在草稿
 - **失败信号**：不退出 / 句间空档就提前退出（`tts-idle` 早到）/ 退出前把回复噤声
-- **回退**：检查 `src/client.tsx` 的 `beginOnceWait` 调用点与 `exitModeRef.current('manual')` 两处 once 分支 + host 侧 `tts-idle` 广播
+- **回退**：检查 `src/client.tsx`（历史时点：符号已移除） 的 `beginOnceWait` 调用点与 `exitModeRef.current('manual')` 两处 once 分支 + host 侧 `tts-idle` 广播
 - **时间**：2 分钟
 
 ### [ ] 8.5 右键快捷设置 + 停止朗读（L2 修复后必过，PR #16）

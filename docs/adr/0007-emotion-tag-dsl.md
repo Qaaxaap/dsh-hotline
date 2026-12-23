@@ -60,12 +60,12 @@ export interface TtsEngine {
 - 解析 `<\w+(?:\s+\d+ms)?>` → 按引擎映射替换为对应 SSML/停顿/emoji
 - 返回**纯字符串**（注意：Edge 引擎后续需走 `rawToFile`/`rawToStream` 路径而非 `_SSMLTemplate`，因为后者的 `<prosody>` 包裹破坏 `<mstts:express-as>` 嵌入）
 
-**`src/tts-queue.ts` Edge 引擎 (`src/tts-queue.ts:156` 的 `EdgeTtsEngine`)**：
+**`src/tts-queue.ts`（历史时点） Edge 引擎 (`src/tts-queue.ts:156` 的 `EdgeTtsEngine`)**：
 - 检测 `text` 是否包含 emotion 标签（已 stripped 时不含）
 - 不含：走原 `synthesize` 路径
 - 含：切换到 rawSSML 路径（用 **`MsEdgeTTS.rawToFile` 或 `rawToStream`**（按符号定位；2026-09-14 时点 L122/L132，安装版 2.1.0 时点实测 :136 `rawToFile` / :146 `rawToStream`）—— 仓库公开 API；私有 `_rawSSMLRequest` 不可直接调用）—— 无需 fork
 
-**`src/index.ts` 的 `tapActiveStream` 定义**（`async function* tapActiveStream`；唯一调用点为 `apply` 内的 `return tapActiveStream(`；原写 `:1699`、以及 2026-10-21 前快照的 `src/index.ts:1883`、`:1000` 均已漂移——2026-10-21 R15-J 改按**符号锚**重锚，行号待最终 HEAD 稳定后统一回填）：
+**`src/index.ts` 的 `tapActiveStream` 定义**（`async function* tapActiveStream`；唯一调用点为 `apply` 内的 `return tapActiveStream(`；原写 `:1699`、以及 2026-10-21 前快照的 `src/index.ts`（历史时点：v1 行号已失效）、`:1000` 均已漂移——2026-10-21 R15-J 改按**符号锚**重锚，行号待最终 HEAD 稳定后统一回填）：
 - 在 `segmenter.feed(chunk.text)` 之前调 `normalizeEmotionTags(chunk.text, engine)`，把抽取到的情绪信息塞到 `enqueue` 路径
 - `SentenceSegmenter.feed` (`src/segmenter.ts:8` `SentenceSegmenter` 重导出 `@voice-mode/core`；原 `:69` 类 / `:115` `feed(chunk: string): string[]` 调 `plainText` 为合入 core 前快照) 内部 `plainText` 必须在情绪标签抽取之后调——**顺序敏感**
 

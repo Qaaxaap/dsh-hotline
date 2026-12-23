@@ -12,7 +12,7 @@
 
 ## 本地开发
 
-项目提供 Nix devShell、direnv、Just 任务和 Git 钩子。开发测试使用 Node.js 22.18 或以上的 22.x 版本和 pnpm 11；esbuild 0.28 的 macOS 构建环境要求 macOS 12 或以上。发布包的运行时支持范围以包声明为准；开发测试直接加载 TypeScript，需要较新的 Node.js。
+项目提供 Nix devShell、direnv、Just 任务和 Git 钩子。开发测试与运行时支持 Node.js `^24.22.3 || >=26.13.1` 和 pnpm 11（DSH 0.3.x 的 engines 要求）；esbuild 0.28 的 macOS 构建环境要求 macOS 12 或以上。发布包的运行时支持范围以包声明为准；开发测试直接加载 TypeScript。
 
 ### 进入开发环境
 
@@ -28,7 +28,7 @@ nix develop
 direnv allow
 ```
 
-devShell 提供 Node.js 22、pnpm 11、Just、Git、direnv 和 shellcheck。进入环境后运行以下命令，按锁文件安装依赖并启用钩子。
+devShell 提供 Node.js 24.22.3、pnpm 11、Just、Git、direnv 和 shellcheck。进入环境后运行以下命令，按锁文件安装依赖并启用钩子。
 
 ```bash
 just setup

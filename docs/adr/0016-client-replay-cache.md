@@ -17,7 +17,7 @@
 
 在客户端做**最近一句的内存回放**：
 
-- 每次真实帧完成解码入队时，把整句原始字节（含 MIME 与文本）记入**全局 FIFO**缓存（`client.tsx` 的 `replayHistory`）：句数 12 + 总字节 4MB 双上限，条目标注 `sessionId`；读取侧只取当前归属会话的最近一条（会话隔离由读取保证，容量上限全局生效）。
+- 每次真实帧完成解码入队时，把整句原始字节（含 MIME 与文本）记入**全局 FIFO**缓存（`client.tsx`（历史时点：符号已移除） 的 `replayHistory`）：句数 12 + 总字节 4MB 双上限，条目标注 `sessionId`；读取侧只取当前归属会话的最近一条（会话隔离由读取保证，容量上限全局生效）。
 - 菜单入口在既有语音快捷菜单（`MicMenu`），提供两项：**重播上一句**（最近一条）与**重播上一轮**（按 host 回合号分组，取该回合全部已朗读句按序重播）。
 - 未做独立常驻按钮：入口沿用既有快捷菜单（桌面右键、触屏 `⋯` / 长按），避免在输入区新增常驻控件；「按钮」语义由菜单项承担。无历史或朗读关闭（含 `display` 广播）时两项禁用。
 - hold（让位）窗口内触发重播时，先把 hold 缓冲的 host 句补投（保内容不丢），再播重播句——重播是显式动作，不等待 hold 到期。
@@ -40,4 +40,4 @@
 - `plugin/dsh-voice-mode/test/replay.test.mjs`（15 项）：可用性、真实起播、停止朗读后仍可重播、会话隔离、全局 FIFO 上限、在途句不被污染、按回合分组、朗读开关即时禁用、hold 缓冲补投、接线体检；⑬ 字节上限淘汰（可注入上限，不改用户面）、⑭ 重播不重复入史、⑮ 老宿主无 turn 号退回全会话缓存（0.7.46 宿主兼容，不崩不串会话）。
 - 多轮 E2E（`smoke-voice-chain.mjs --loop` + `HOTLINE_VC_MULTI=3`，2026-12-02）：同一语音会话连续 3 轮逐轮 `final==起播`（4/4、2/2、2/2），重播上一句 +1、重播上一轮 +2；`--multi` 曾只读 env 导致 wrapper 传参静默跳过多轮断言，已统一为 argv/env 三处兼容（见脚本注释）。
 - `scripts/smoke-voice-chain.mjs` 真机断言：无历史时菜单禁用；读完后菜单可用；点击后真实起播（`starts` +1）。
-- 实现锚点：`client.tsx` 的 `replayHistory` / `rememberSpokenLine` / `replaySession` / `lastSpokenFor` / `replayLast` / `MicMenu` 重播项。
+- 实现锚点：`client.tsx`（历史时点：符号已移除） 的 `replayHistory` / `rememberSpokenLine` / `replaySession` / `lastSpokenFor` / `replayLast` / `MicMenu` 重播项。

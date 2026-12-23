@@ -6,7 +6,10 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| [2026-12-17-hotline-plan.md](2026-12-17-hotline-plan.md) | Hotline fork 的改造总计划 |
+| [2026-12-17-hotline-requirements.md](2026-12-17-hotline-requirements.md) | 用户确认的 v1 目标行为（冲突时以此为准） |
+| [2026-12-17-hotline-implementation.md](2026-12-17-hotline-implementation.md) | v1 模块职责、接口契约与现态符号锚点 |
+| [2026-12-17-hotline-execution.md](2026-12-17-hotline-execution.md) | v1 批次、独立审查记录、验证门与测试处置 |
+| [2026-12-17-hotline-plan.md](2026-12-17-hotline-plan.md) | 前期改造草稿（非用户确认需求；与 requirements 冲突时以 requirements 为准） |
 | [2026-12-17-fork-infrastructure.md](2026-12-17-fork-infrastructure.md) | Fork 基建审计、改名与发布前待办 |
 
 ## 上游基线现行文件

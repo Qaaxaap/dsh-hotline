@@ -4,287 +4,151 @@
 [![CI](https://github.com/Qaaxaap/dsh-hotline/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Qaaxaap/dsh-hotline/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/Qaaxaap/dsh-hotline?style=flat-square)](https://github.com/Qaaxaap/dsh-hotline/blob/main/plugin/dsh-hotline/LICENSE)
 
-> 本页是 Hotline 基线（上游 `dsh-voice-mode` v0.7.55）的功能与配置说明；包名、目录、路由与设置路径已更新为 `dsh-hotline` / `hotline`。npm 发布尚未处理，当前请从源码安装。
-
-面向 **DeepSeek Harness（DSH）** 网页端与官方桌面端的全双工语音对话插件：在宿主端本地完成流式语音识别并写入可编辑草稿，模型回复生成时按句合成朗读并配实时字幕，朗读期间开口或按键即可随时打断。默认路径无需额外配置语音识别密钥；宿主对话大模型按原有配置计费与联网。
+面向 **DeepSeek Harness（DSH）** 0.3.x 的语音热线插件：DSH 页面保持打开（可以后台），用唤醒词、按住 `Ctrl` 或点麦克风说话，识别后发到当前会话或唤醒词绑定的会话；模型回复由 Agent 调用 `hotline_speak` 或按设置自动朗读。识别与朗读默认走 DSH 官方语音服务（DeepSeek ASR/TTS），本地只保留小型唤醒词模型与可选 VAD。
 
 **简体中文** · [English](https://github.com/Qaaxaap/dsh-hotline/blob/main/plugin/dsh-hotline/README.en.md) · [版本记录](https://github.com/Qaaxaap/dsh-hotline/blob/main/CHANGELOG.md) · [兼容契约](https://github.com/Qaaxaap/dsh-hotline/blob/main/docs/compat-contract.md)
 
-![dsh-hotline 全双工语音对话](https://raw.githubusercontent.com/Qaaxaap/dsh-hotline/HEAD/assets/hero-banner.png)
+> v1 交互与旧 `dsh-voice-mode` 不同：不再有 `toggle/hold/once` 三模式、草稿自动发送、文本匹配唤醒词、空闲退出或自动恢复。旧设置不迁移，首次启动是默认配置。npm 发布尚未处理，当前从源码安装。
 
 ---
 
-## 核心功能
+## 环境要求
 
-- **宿主本地流式语音输入（ASR / STT）**：基于 `sherpa-onnx` 运行 `zipformer2` 流式识别与可选 `SenseVoice` 定稿重译（自动标点与数字/日期规范化），边说边出字、实时回填会话草稿；默认停顿约 1.5 秒断句、再静音约 1.2 秒自动发送，也可关闭自动发送仅作语音听写。
-- **三种收音交互模式**：支持「持续聆听（`toggle`）」「按住说话（`hold`，支持直接长按麦克风按钮或键盘 `Ctrl` / macOS `⌃ Control`）」「说完就关（`once`）」；可在设置页、桌面右键菜单或触屏 `⋯` 菜单即时切换。
-- **五类逐句朗读引擎（TTS）**：默认使用微软 Edge 在线朗读；支持完全本地离线的中文 VITS 与中英混读 Kokoro（103 音色），也支持接入 7 家内置 OpenAI 兼容在线预设（可按预设独立保存 API Key）、自定义端点与小米 MiMo 语音合成；远程服务超时或异常时可自动回退本地引擎。
-- **实时字幕浮层与紧凑模式**：朗读期间在右下角展示 4 档字号、3 档最大宽度的实时字幕（移动端避让底部安全区，播毕支持最近 8 句回看）；关闭状态条与字幕后，全部收音、朗读、计时与告警状态可收拢到输入框旁的单个麦克风按钮上。
-- **自然打断与短词让位**：朗读期间开口即可终止当前音频与在途合成队列，并通过 2 秒预录环拼回刚开口的前半句语音（防吞字）；随口回应「嗯 / 对」等短词时自动暂停让位 1.5 秒后继续朗读；外放无回声消除环境下可自动切换或手动指定为按住打断。
-- **口语纠错与可选唤醒词**：可在设置面板可视化维护识别纠错词表（修正人名、术语与中英混读听错写法），可选开启发送前大模型轻量纠错与待机唤醒词。
+- DSH `0.3.0-rc.2` 至 `0.3.x`（`engines.dsh: >=0.3.0-rc.2 <0.4.0-0`）；不再支持 0.1/0.2。
+- Node.js `^24.22.3` 或 `>=26.13.1`。
+- Web profile 启用官方 `voice-input` 与 `read-aloud` 两个 bundle，并已登录 DeepSeek 账号或配置 API key。
+- 能使用 `getUserMedia`、Web Audio 与 `AudioWorklet` 的浏览器（Chrome / Edge / Firefox / Safari 16+）或官方桌面端。页面保持打开；后台可收音与播放，但部分浏览器会限制后台 `AudioContext` 或麦克风权限，需按浏览器设置允许。
+- `hotline_register` / `hotline_speak` 由 Agent 通过 DSH 工具调用；外部 MCP server 不提供。
 
-![语音模式实录：流式转写 → 停顿发送 → 按句朗读 + 实时字幕](https://raw.githubusercontent.com/Qaaxaap/dsh-hotline/HEAD/plugin/dsh-hotline/assets/demo-voice-flow.gif)
-
-![紧凑形态：语音状态收拢到右下角麦克风按钮](https://raw.githubusercontent.com/Qaaxaap/dsh-hotline/HEAD/plugin/dsh-hotline/assets/demo-compact-ui.gif)
-
----
-
-## 安装与快速开始
-
-**环境要求**：DeepSeek Harness `>=0.1.1-rc.2 <0.4.0-0`（已实测覆盖 `0.1.1-rc.2` 至 `0.3.0-rc.3` 的客户端注入锚点、双端类型检查与隔离运行态冒烟；0.3.x 宿主自身要求 Node 24+），Node.js `>=18.0.0`，支持 `getUserMedia` 与 Web Audio 的现代浏览器（Chrome / Edge / Firefox / Safari 16+）或 DSH 官方桌面客户端。
+## 安装与构建
 
 ```sh
-# 方式一：从 npm 安装（待发布；按实际环境替换 web 等 profile 名称）
-dsh plugin --profile web add dsh-hotline
-
-# 未全局安装 dsh CLI 时等价写法：
-npx -y @deepseek-ai/dsh plugin --profile web add dsh-hotline
-
-# 方式二：源码构建安装（使用 Node.js 22.18+ 的 22.x 版本与 pnpm 11）
-git clone https://github.com/Qaaxaap/dsh-hotline.git
-cd dsh-hotline/plugin/dsh-hotline
+# 从源码安装（在插件目录构建后加入目标 profile；按实际环境替换 web）
+cd plugin/dsh-hotline
 pnpm install --frozen-lockfile
 pnpm run build
 dsh plugin --profile web add .
+
+# 未全局安装 dsh CLI 时等价写法
+npx -y @deepseek-ai/dsh plugin --profile web add .
 ```
 
-组合包插件安装或升级后需**重启 DSH 宿主进程**生效。首次进入语音模式时会自动按需下载本地识别模型（约 160MB 流式模型 + 可选约 228MB SenseVoice 定稿模型，支持 `.part` 断点续传，状态条实时显示下载进度；中国大陆网络可在设置中将模型镜像填为 `https://hf-mirror.com`，也可提前在包目录执行 `npm run prefetch` 预热缓存）。
+安装或升级后重启 DSH 宿主进程。首次使用唤醒词时才会下载 KWS 模型（固定 ModelScope revision，逐文件 SHA 校验，约 5MB）；选择本地 ASR 或打开回退后才下载本地 ASR 模型；选择本地 TTS 引擎后才下载对应模型。不需要这些能力时不会下载。
 
----
+## 用法
 
-## 操作手势与快捷键（Windows / Linux 与 macOS 对照）
+### 进入与退出
 
-| 操作场景 | Windows / Linux | macOS | 行为说明 |
-| --- | --- | --- | --- |
-| 进入 / 退出语音模式 | `Ctrl+Shift+V` | `⌃ Control + ⇧ Shift + V` | 应用内全局切换（注意 macOS 默认使用 `Control` 而非 `⌘ Command`）；可在设置「快捷键」中点「录制」改键或留空停用 |
-| 输入框内快速切换 | `Alt+Enter` | `⌥ Option + Return` | 光标在聊天输入框内时切换语音模式，不插入换行，不占用 `Ctrl/⌘ + Enter` 发送键 |
-| 持续聆听（`toggle`，默认） | 直接说话；说话中按住 `Ctrl` 立即发 | 直接说话；说话中按住 `⌃ Control` 立即发 | 停顿约 1500ms 断句进草稿、再静音约 1.2s 自动发送；说话时按住 `Ctrl` / `⌃ Control` ≥250ms 松开可立即发送 |
-| 按住说话（`hold`）指针/触屏 | 按住麦克风按钮说话，松开发送 | 按住麦克风按钮说话，松开发送 | 未进入语音模式时**直接按住麦克风按钮即可开录**，松手发送并在本轮回复结束后自动退出；按住期间上滑或按 `Esc` 取消 |
-| 按住说话（`hold`）键盘 | 进入后长按 `Ctrl`（≥220ms） | 进入后长按 `⌃ Control`（≥220ms） | 已进入语音模式时按住 `Ctrl` / `⌃ Control` 持续收音、松开即发；按 `Esc`、切走窗口或组合按其他键自动放弃本段 |
-| 说完就关（`once`） | 说完一句自动停麦，播完自动退出 | 说完一句自动停麦，播完自动退出 | 适合单轮提问；朗读期长按麦克风或按 `Ctrl` / `⌃ Control` 打断后会恢复收音并留在语音模式 |
-| 打断或停止朗读 | 开口说话 / 按住 `Ctrl` / `Esc` | 开口说话 / 按住 `⌃ Control` / `Esc` | 自动打断下开口即停；手动打断（`manual`）下朗读期按住麦克风或 `Ctrl` / `⌃ Control` 打断；按一次 `Esc` 停播，连按两次 `Esc` 退出 |
-| 快捷菜单 | 右键点击麦克风按钮（或菜单键） | 右键 / 双指点按麦克风按钮 | 触屏端点击麦克风旁 `⋯` 按钮（或空闲非按住态长按 450ms），快速切换交互模式、朗读范围、字幕、状态条与自动发送，以及**重播上一句 / 上一轮** |
+- `Ctrl+Shift+V`（macOS 为 `Control+Shift+V`）、输入框内 `Alt+Enter`（macOS `Option+Return`）或点击输入框旁的麦克风：进入语音模式。再按一次、双击 `Esc` 或再点麦克风退出。
+- 进入语音模式后当前会话成为默认目标与首次语音目标；之后切换可见页面不改变默认目标。
+- 设置里打开“始终待机监听”（`backgroundListening`）且配置了唤醒词时，未进语音模式也会监听唤醒词；关闭时退出语音模式或关闭 DSH 页面就停止监听。
 
----
+### 说话方式
+
+- **直接说话**：进入语音模式后（无唤醒词时）或后续追问窗口内直接说；识别完成后有焦点页先显示约 2 秒预览，`Esc` 取消发送，无焦点页直接发送。
+- **唤醒词**：说已注册的中文唤醒词并连续说命令，整句（含唤醒词）发到绑定会话。只说唤醒词时发送固定文案“（用户只说了唤醒词“A”，没有说具体内容，可能希望你继续）”。未绑定或未知唤醒词会提示且不发送。
+- **按住 `Ctrl` 说话**：仅在 DSH 页面有焦点时生效。按住约 180ms 后开始，松开立即发送；同时按其他键（如 `Ctrl+C`）或失焦取消。非 `off` 模式下，按住 `Ctrl` 也是手动打断键。
+- **打断（`interruptMode`）**：默认 `open`，朗读中开口连续两帧被判定为语音且高于回声地板即停播并开始录下一句，新话发给刚才朗读的会话。`hold` 只在按住 `Ctrl` 时打断；`off` 关闭开口打断。`Esc` 在焦点页停止朗读。
+- **停止**：只停朗读并清空队列，不录音；需要焦点页。
+- **后续窗口**：唤醒或发送后默认保留 10 秒（`followUpWindowMs`），窗口内直接说话不用再唤醒，仍发给当前目标/刚才朗读的会话；窗口结束回到待唤醒。
+- **预览**：只有焦点页显示最终文字；`Esc` 优先取消待发送预览，其次停止朗读，再双击退出语音模式。
+
+### 唤醒词与路由
+
+- 设置 → 语音模式可添加/修改/删除唤醒词，选择 `exclusive`（独占一个会话）或 `group`（群发到多个会话），绑定会话；也可由 Agent 调用 `hotline_register` 注册。用户设置优先于 Agent 注册时给的选择。
+- 独占名换绑会自动解绑旧会话；群发名把所有绑定会话发给同一条消息。用户新增未选择绑定时，Agent 后续可补绑；用户显式保存空绑定则保留为空。
+- 默认目标可在麦克风右键/`⋯` 菜单或设置中选择；固定不随页面切换。唤醒未命中时发给默认目标。
+- 中文唤醒词先用 `pinyin-pro` 转声母/韵母 token，再按 KWS 模型 `tokens.txt` 校验；无法转换或 OOV 会拒绝注册，不会让原生 KWS 因非法关键词退出。第一版不支持英文名字与每词训练。
+
+### 朗读与工具
+
+- 默认 `readAloud=off`：只有 Agent 调用 `hotline_speak` 才朗读。打开后可选 `voice`（收到语音消息的会话回复）或 `always`（全部会话的模型回复）。
+- `hotline_speak` 使用 Hotline 的 TTS 引擎、全局串行队列、字幕与打断；多个会话/工具调用排队，一次只读一份。调用阻塞到播放完成或被用户打断；打断时清空尚未播放的句子并返回正常结果“被用户打断”，不当作错误。
+- 默认 `ttsEngine=deepseek`：音色跟随 DSH 设置（`stella` / `tide`），不能调语速；按字符计费，已提交请求不重试。DeepSeek 不可用时报错，不会自动切 Edge 或本地；需显式选择其他引擎。
+- 其他引擎保留：`edge`、本地 `vits`、本地 `kokoro`、OpenAI 兼容服务、小米 MiMo。
+- 播放回执兜底：目标页未回执时 `hotline_speak` 最多等待 5 分钟（`ackTimeoutMs`，内部配置）后按播放失败返回。
+
+### 浏览器与页面
+
+- 一个 DSH 页面作为“收音页”采集；关闭或切走收音页时自动换另一个已打开页面，全部关闭则停止监听并退出语音模式。
+- 进入语音模式后，`Esc` 停止朗读；停止/打断需要页面焦点，后台时用开口打断或唤醒词停止。浏览器后台音频可继续播放（受浏览器自动播放策略限制，首次交互后更可靠）。
+- 播放中 `audio-stop` 按 `playbackId` 只清理对应 utterance，不会误停其它正在播放的内容。
 
 ## 设置面板与全部配置项
 
-**所有 dsh 版本通用入口：设置（Settings）→ 语音模式（Voice Mode）**。按宿主版本另有次要入口：
-
-- `dsh <= 0.1.5`：设置 → Plugins → 插件配置 → 语音模式
-- `dsh >= 0.1.6-alpha`：左侧 **Plugins** → 已安装的 `dsh-hotline` → 详情页「语音模式」卡片（`0.1.7+` 起设置保存在 `$DSH_HOME/hotline.settings.json`，权限 `0600`；如需恢复默认，请将文件内容改为 `{}` 而不要直接删除文件）
-
-![四分段设置面板（语音输入 / 朗读 / 显示与交互 / 高级）](https://raw.githubusercontent.com/Qaaxaap/dsh-hotline/HEAD/plugin/dsh-hotline/assets/settings-panel.png)
-
-### 完整设置项说明表（36 项）
+入口：设置（Settings）→ 语音模式（Voice Mode）；0.3.x 同时注册 `settings.section`、`settings.plugin.item` 与 `plugins.bundle.config`。设置写入 `$DSH_HOME/hotline.settings.json`（文件权限 0600；恢复默认请把内容改成 `{}`，不要直接删文件）。所有设置保存后立即生效；本地 ASR/KWS/本地 TTS 模型只在需要时懒下载与加载。
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
-| `ttsEngine` | `edge` | 朗读引擎：`edge` 微软在线（默认）/ `vits` 本地中文 / `kokoro` 本地中英混读 / `openai` OpenAI 兼容服务 / `mimo` 小米 MiMo；**即时生效** |
-| `kokoroModel` | `int8` | Kokoro 模型精度：`int8`（默认，约 109MB，CPU 推荐）/ `fp32`（约 311MB，高音质）；共用 103 音色；**即时生效** |
-| `voice` | 按引擎 | 朗读音色：VITS 5 说话人；Kokoro 103 音色（下拉 + ◀▶ 切换，常用男声 `62/68/75/76` 置顶）；Edge 全量 322 音色；行内「试听」可即时预览；**即时生效** |
-| `rate` | `1.1` | 朗读语速倍率（`0.5` 慢速 ～ `2.0` 快速）；**即时生效** |
-| `interruptLevel` | `0` | 发声打断灵敏度（服务端 VAD 帧检测 + 回声门控）：`0` 高门槛（3 帧）/ `1` 中（2 帧）/ `2` 低（1 帧） |
-| `bargeInMode` | `detect` | 打断方式：`detect` 自动探测原生回声消除（未生效时朗读期自动切为长按打断）/ `auto` 强制开口即打断（耳机推荐）/ `manual` 手动长按麦克风或 `Ctrl` 打断（外放推荐） |
-| `echoGateDb` | `6` | 无原生回声消除时的回声门控阈值（`3`–`12` dB）；原生回声消除生效时不参与门控 |
-| `silenceMs` | `1500` | 判定一句话说完的静音停顿毫秒数（`500`–`30000`） |
-| `idleTimeoutMinutes` | `5` | 无活动自动退出语音模式的分钟数（`1`–`120`；朗读与回合运行计为活动，硬上限 2 小时） |
-| `modelHost` | 空（官方源） | 模型下载源覆盖（中国大陆网络可填 `https://hf-mirror.com`）；下次下载即生效 |
-| `autoSend` | `true` | 静音到点自动发送（连续多段拼为一条）；关闭后只写入输入框草稿（按住 `Ctrl` 或 `hold` 松手仍发送）；**即时生效** |
-| `autoResume` | `false` | 切换回上次语音会话时自动恢复进入语音模式（默认关） |
-| `mode` | `toggle` | 交互模式：`toggle` 持续聆听 / `hold` 按住说话、松开发送 / `once` 说完一句、回复播完自动退出；**即时生效** |
-| `readAloud` | `voice` | 朗读范围：`voice` 仅语音模式下的回复 / `always` 当前可见会话的所有回复（含打字发送）/ `off` 不朗读；**即时生效** |
-| `showStatusBar` | `true` | 输入框上方的语音状态条开关；关闭后状态收拢到麦克风按钮旁；**即时生效** |
-| `showCaptions` | `true` | 朗读期间右下角实时字幕浮层开关；**即时生效** |
-| `shortcut` | `Ctrl+Shift+V` | 进入 / 退出语音模式的全局快捷键（修饰键 + 字母/数字/Enter/Space/Tab，支持面板「录制」，留空停用）；**即时生效** |
-| `composerShortcut` | `Alt+Enter` | 光标在聊天输入框内时的切换快捷键（macOS 为 `Option+Return`，不插入换行，留空停用）；**即时生效** |
-| `wakeWord` | 空（关） | 待机唤醒词（如「你好小D」，建议 3–4 字）：仅在 `toggle` 模式空闲待机时生效，可与指令连说并自动剥离词头，每句断句或打断后回到待机 |
-| `toolBeep` | `false` | 模型调用工具时是否播放轻提示音（默认关） |
-| `spokenFormat` | `true` | 仅为当前活跃语音会话注入「口语化短句、不输出 Markdown 排版符号」提示词；**即时生效** |
-| `senseVoice` | `true` | 定稿是否使用 SenseVoice 重译补标点与逆文本归一化（关闭可省约 228MB 模型下载，仅跑流式识别） |
-| `senseITN` | `true` | SenseVoice 逆文本归一化开关（将口语数字、日期、金额转为规范书面格式） |
-| `openaiPreset` | 空（手动） | 在线 TTS 预设：`siliconflow-cosyvoice2` / `siliconflow-fish` / `openrouter-openai` / `openai-official` / `groq-playai` / `selfhosted-kokoro` / `selfhosted-vllm`（或 `custom` 自定义）；**即时生效** |
-| `openaiBaseUrl` | 空（跟随预设/配置） | 在线 TTS 接口地址覆盖（优先级：设置面板 > 内置预设 > 宿主配置文件）；**即时生效** |
-| `openaiModel` | 空（跟随预设/配置） | 在线 TTS 模型名覆盖（优先级同上）；**即时生效** |
-| `openaiApiKey` | 空（回落配置） | 在线 TTS 全局备用密钥（仅以 `0600` 权限存宿主侧，接口永不回传明文）；**即时生效** |
-| `openaiApiKeys` | `{}` | 按预设 ID 独立保存的在线 TTS 密钥表（优先级高于全局密钥，切换预设自动切换对应密钥，接口仅返回布尔状态）；**即时生效** |
-| `mimoApiKey` | 空（回落配置） | 小米 MiMo 独立 API Key（走 `api-key` 请求头，与 OpenAI 兼容密钥隔离存储、永不回传明文）；**即时生效** |
-| `asrReplacements` | `[]` | 识别后替换词表 `[{from:[听错写法], to:目标写法}]`（上限 200 条 / 12KB，中间结果与定稿均改写，面板显示命中计数）；**即时生效** |
-| `captionFontSize` | `0` | 字幕字号档位：`0`=12px / `1`=14px / `2`=18px / `3`=24px |
-| `captionMaxWidth` | `1` | 字幕最大宽度档位：`0`=50vw / `1`=70vw / `2`=90vw |
-| `backchannelYield` | `true` | 短应答让位：朗读期用户插话「嗯 / 对」自动暂停让位，继续说长句则升级为硬打断 |
-| `yieldMs` | `1500` | 短应答让位等待窗口毫秒数（`500`–`3000`），窗口结束未继续说话则恢复朗读 |
-| `bargeInSalvage` | `true` | 打断语音抢救：确认打断时将语音起点前 250ms 起的预录音频并入新识别段，防止起音被吞 |
-| `llmCorrect` | `false` | 发送前大模型轻量纠错（复用宿主已配置模型修正同音错字与标点，失败或超时自动回退原文） |
+| `ttsEngine` | `deepseek` | 朗读引擎：`deepseek`（默认，经 DSH `deepseek-tts`，按字符计费、不重试）/ `edge` / `vits` / `kokoro` / `openai` / `mimo`；DeepSeek 下忽略 `voice`/`rate` |
+| `kokoroModel` | `int8` | Kokoro 模型精度：`int8`（约 109MB）/ `fp32`（约 311MB）；仅选 `kokoro` 时加载 |
+| `voice` | `zh-CN-XiaoxiaoNeural` | 非 DeepSeek 引擎音色：VITS 说话人 / Kokoro 音色 / Edge ShortName / OpenAI 兼容自由文本 |
+| `rate` | `1.1` | 非 DeepSeek 引擎语速（0.5–2.0） |
+| `asrBackend` | `deepseek` | 识别后端：`deepseek`（默认，DSH `deepseek-asr`）或 `local`（本地流式 zipformer2） |
+| `allowLocalFallback` | `false` | DeepSeek ASR 失败时是否回退本地 ASR；默认关闭 |
+| `backgroundListening` | `false` | 始终待机监听；需要有唤醒词，否则不采集 |
+| `followUpWindowMs` | `10000` | 后续追问窗口毫秒数（1000–60000） |
+| `previewMs` | `2000` | 有焦点时的预览时长毫秒数（0–10000；0 表示直接发送） |
+| `interruptMode` | `open` | 开口打断：`open` 开口即打断 / `hold` 仅按住 Ctrl 打断 / `off` 关闭开口打断 |
+| `runningMessageMode` | `steer` | Agent 运行中收到语音：`steer` 放进下一 step / `queue` 等当前回合结束 / `cancel` 先取消当前回合再发送 |
+| `wakeNames` | `[]` | 唤醒词列表（名字、类型、绑定会话、来源）；设置面板与 `hotline_register` 管理 |
+| `defaultTargetSession` | 空 | 默认目标会话；进入语音模式设为当前会话，不随可见页面变化 |
+| `silenceMs` | `1500` | 端点静音判定毫秒数（500–30000）；按住说话立即发送不受此等待 |
+| `echoGateDb` | `6` | 开口打断要求残差峰值高于回声地板的 dB（3–12） |
+| `modelHost` | 空（官方源） | 模型下载源覆盖；自定义主机需插件配置 `allowCustomModelHost` |
+| `readAloud` | `off` | 自动朗读：`off` 仅 `hotline_speak` / `voice` 语音目标会话 / `always` 全部会话的模型回复 |
+| `showCaptions` | `true` | 朗读字幕浮层 |
+| `showStatusBar` | `true` | 输入框上方状态条；关闭后状态只收拢在麦克风按钮 |
+| `captionFontSize` | `0` | 字幕字号：0=12px / 1=14px / 2=18px / 3=24px |
+| `captionMaxWidth` | `1` | 字幕宽度：0=50vw / 1=70vw / 2=90vw |
+| `shortcut` | `Ctrl+Shift+V` | 进入/退出语音模式的快捷键；留空停用 |
+| `composerShortcut` | `Alt+Enter` | 输入框内切换快捷键；留空停用 |
+| `toolBeep` | `false` | 工具调用提示音 |
+| `spokenFormat` | `true` | 朗读前把 Markdown/代码块转成口语化文本 |
+| `bargeInSalvage` | `true` | 打断语音抢救：从预录环种子拼接新段；关闭则不积累预录环 |
+| `backchannelYield` | `true` | 短应答让位设置（保留） |
+| `yieldMs` | `1500` | 让位窗口毫秒数（保留，500–3000） |
+| `llmCorrect` | `false` | 发送前用宿主模型做轻量错别字/标点纠错；失败回退原文 |
+| `asrReplacements` | `[]` | 识别后替换词表 `[{from:[...],to:'...'}]`（最多 200 条 / 12KB） |
+| `senseVoice` | `false` | 仅本地 ASR：启用 SenseVoice 定稿（需约 228MB）；默认关闭 |
+| `senseITN` | `true` | 本地 SenseVoice 逆文本归一化 |
+| `openaiPreset` | 空 | OpenAI 兼容 TTS 预设；空=手动；`src/tts-openai.ts` 的 `OPENAI_PRESETS` 为真源 |
+| `openaiBaseUrl` | 空 | OpenAI 兼容端点覆盖；设置 > 预设 > 配置文件 |
+| `openaiModel` | 空 | OpenAI 兼容模型名覆盖 |
+| `openaiApiKey` | 空 | 在线 TTS 全局备用 key；存宿主 0600，仅回布尔状态，不回传明文 |
+| `openaiApiKeys` | `{}` | 按预设 id 的 key 表；仅回布尔表 |
+| `mimoApiKey` | 空 | 小米 MiMo 独立 key；不回传明文 |
 
-**生效时机分四档**：① 即时生效（快捷键、交互模式、朗读范围、自动发送、字幕与状态条开关、朗读引擎/预设/密钥/音色/语速、纠错词表、口语化提示词、模型镜像）② 下次识别生效（SenseVoice 定稿重译、逆文本归一化）③ 下一段话生效（静音停顿阈值）④ 下次进入语音模式生效（打断灵敏度/方式、回声门控、自动恢复、唤醒词、工具提示音、字幕字号/宽度、让位与打断抢救、LLM 纠错、空闲超时）。未立即生效的修改会在面板顶部提示其**当前生效值**。
-
-### 本地音色与常用 Edge 音色
-
-> **官方桌面端（Electron）说明**：桌面端宿主的 Electron V8 沙箱限制原生外部缓冲区，插件在运行本地 `kokoro` 时会自动探测并调用系统 `PATH` 上的独立 Node.js（`>=18`，或通过环境变量 `HOTLINE_NODE` 指定可执行文件路径）。若本机未安装独立 Node.js，请使用默认的 `edge` 或纯 WASM 的本地 `vits`。
-
-- **本地 VITS（纯中文，5 说话人）**：`suyingxue`（素映雪·女）、`gunian`（顾念·男）、`fushiyu`（傅斯遇·女）、`bingjiao`（冰娇·男）、`bazong`（霸总·男）
-- **本地 Kokoro（中英混读，103 音色）**：置顶常用男声 `62`（深沉）、`68`（浑厚）、`75`（清亮）、`76`（磁性）；常用中文女声 `48`（小北）、`49`（小妮）、`50`（小小）、`51`（小艺）
-- **常用 Edge 音色**（可在包目录运行 `node scripts/list-voices.mjs` 查看全部 322 个音色）：
-
-| Edge ShortName | 说明 |
-| --- | --- |
-| `zh-CN-XiaoxiaoNeural` | 晓晓 · 普通话女声（默认） |
-| `zh-CN-XiaoyiNeural` | 晓伊 · 普通话女声 |
-| `zh-CN-YunxiNeural` | 云希 · 普通话男声 |
-| `zh-CN-YunjianNeural` | 云健 · 普通话男声 |
-| `zh-CN-YunyangNeural` | 云扬 · 普通话男声 |
-| `zh-CN-liaoning-XiaobeiNeural` | 小北 · 东北话女声 |
-| `zh-HK-HiuMaanNeural` | 晓曼 · 粤语女声 |
-| `zh-TW-HsiaoYuNeural` | 小雨 · 台湾国语女声 |
-| `en-US-AriaNeural` | Aria · 英语女声 |
-
----
-
-## 进阶配置文件示例（`settings.yaml` / `cordis.patch.yml`）
-
-除图形设置面板外，也可在宿主配置文件中为插件播种初始默认值（运行时以设置面板保存值为最高优先级，`enabled`、`cacheDir`、`allowLan` 等宿主级开关仅由配置文件控制）：
-
-### OpenAI 兼容在线 TTS（`ttsEngine: openai`）
-
-可在设置面板直接选择 7 家内置预设并填写各预设独立密钥，也可在宿主配置中接入自建 [vLLM-Omni](https://github.com/vllm-project/vllm-omni)、[Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) 或 [OpenRouter](https://openrouter.ai/docs/guides/overview/multimodal/tts) 等兼容 `POST /v1/audio/speech` 的服务端：
-
-```yaml
-- id: hotline
-  name: dsh-hotline
-  config:
-    enabled: true
-    ttsEngine: openai
-    voice: vivian
-    openaiTts:
-      baseUrl: http://127.0.0.1:8091/v1
-      apiKey: ''
-      apiKeys:
-        siliconflow-cosyvoice2: ''
-        openrouter-openai: ''
-        openai-official: ''
-      model: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
-      voice: vivian
-      responseFormat: mp3
-      timeoutMs: 8000
-      fallback: kokoro
-      fallbackVoice: zf_xiaobei
-      instructions: ''
-```
-
-### 小米 MiMo 语音合成（`ttsEngine: mimo`）
-
-小米 MiMo 使用独立的 `POST /v1/chat/completions` 音频输出接口与 `api-key` 请求头，密钥与 OpenAI 兼容引擎完全隔离（官方文档见 <https://mimo.mi.com>）：
-
-```yaml
-- id: hotline
-  name: dsh-hotline
-  config:
-    ttsEngine: mimo
-    voice: 冰糖
-    mimoTts:
-      apiKey: ''
-      baseUrl: https://api.xiaomimimo.com/v1
-      model: mimo-v2.5-tts
-      voice: mimo_default
-      instructions: ''
-      responseFormat: wav
-      timeoutMs: 8000
-      fallback: kokoro
-      fallbackVoice: zf_xiaobei
-```
-
-### 识别纠错词表（`asrReplacements`）
-
-可直接在「设置 → 语音模式 → 高级 → 识别纠错词表」中添加、删除并即时生效，也可在宿主配置中预置：
-
-```yaml
-- id: hotline
-  name: dsh-hotline
-  config:
-    asrReplacements:
-      - from: [ski男, ski 男]
-        to: Sakina
-```
-
-英文或数字开头的规则仅按完整词边界匹配（避免误改长词子串），中文规则按最长子串优先单遍替换，替换结果同时作用于实时字幕、输入框草稿与唤醒词匹配。
-
----
-
-## 数据流架构与宿主路由
-
-![dsh-hotline 数据流架构](https://raw.githubusercontent.com/Qaaxaap/dsh-hotline/HEAD/plugin/dsh-hotline/assets/architecture.svg)
-
-- **单活会话隔离**：同一时刻仅 `activeVoiceSession` 指向的会话开启语音拦截与朗读，其余会话完全零开销直通。
-- **无损流观察**：宿主通过 `llm/stream` 旁路观察最终文本增量并按句切分合成，不阻塞聊天流渲染，自动过滤推理思考块与代码块。
-- **纪元（Epoch）打断**：每次打断立即递增队列纪元并终止在途合成，过时音频帧全部丢弃，不会出现残留尾音。
-
-| 宿主 HTTP 路由 | 用途说明 |
-| --- | --- |
-| `GET /hotline` | 健康检查，返回 `{ok, name, enabled, active}` |
-| `GET /hotline/stream` | SSE 事件流（下行音频分块帧、会话状态同步、模型下载进度与错误码通知） |
-| `POST /hotline/toggle` | 进入或退出语音模式（校验会话存在性与单活所有权） |
-| `POST /hotline/asr` | 上传 `16kHz` 单声道 `Float32` 增量 PCM 音频，返回流式识别、定稿或打断检测结果 |
-| `POST /hotline/cancel` | 作废当前会话朗读队列并按需取消运行中回合 |
-| `POST /hotline/preview` | 独立音色试听合成接口（不影响会话朗读队列） |
-| `POST /hotline/correct` | 发送前轻量大模型文本纠错接口（失败或超时自动回退原文） |
-| `GET /hotline/config` | 客户端启动运行参数快照 |
-| `GET /hotline/voices` | 获取当前可用音色目录 |
-
----
-
-## 安装、启用与卸载
-
-| 阶段 | 操作 |
-| --- | --- |
-| 安装 | `dsh plugin --profile web add dsh-hotline`（`web` 换成实际 profile 名；首次使用会初始化该 profile） |
-| 启用 | 重启或刷新宿主后，在「设置 → 语音模式」按需配置；插件默认关闭语音模式，不会静默改动宿主行为 |
-| 升级 | 同安装命令加目标版本，或直接 `add` 最新版；浏览器侧改动刷新页面生效，宿主侧改动需重启宿主进程 |
-| 卸载 | `dsh plugin --profile web remove dsh-hotline` 后重启宿主；如需彻底清理，可删除用户设置覆盖层 `$DSH_HOME/hotline.settings.json` 与模型缓存目录（macOS/Linux `~/.cache/dsh-hotline/`，Windows `%LOCALAPPDATA%\dsh-hotline\`） |
-| 回滚 | 重新安装上一个版本（`add dsh-hotline@<上一版本>`）并重启宿主；本插件不做数据迁移，设置覆盖层可直接回读 |
-
-以上命令由 `dsh plugin` 转发给 profile 内包管理器，安装/卸载本身不执行本插件的任何生命周期脚本（本插件只声明 `prepack`，仅在从源码打包时使用）。
+**迁移**：旧 `dsh-voice-mode` 设置不读取、不删除、不迁移；`mode`、旧 `wakeWord`、`autoSend`、`autoResume`、`idleTimeoutMinutes`、`interruptLevel`、`bargeInMode` 已删除。首次启动为默认配置。
 
 ## 权限、隐私与安全边界
 
-| 能力类别 | 插件实际行为 | 数据去向 |
-| --- | --- | --- |
-| **network** | `edge` 将待朗读文本发往微软在线朗读服务；`openai` / `mimo` 将待朗读文本发往所选预设或配置的远程接口；本地 `vits` / `kokoro` 在模型首次从 Hugging Face（或配置镜像）下载并校验 SHA256 后完全离线合成；宿主默认仅在本地回环地址监听 `/hotline/*` | 麦克风音频仅发往所连接的 DSH 宿主做本地识别，不上传第三方云 ASR；对话文本遵循宿主自身大模型配置 |
-| **fs-read / fs-write** | 读写模型缓存目录（macOS/Linux `~/.cache/dsh-hotline/models/`，Windows `%LOCALAPPDATA%\dsh-hotline\models\`）与宿主侧 `0600` 权限设置文件 `$DSH_HOME/hotline.settings.json`；**不读写用户工作区文件** | 本机 |
-| **shell（子进程）** | 本地 TTS 经 `child_process.fork` 运行固定子进程脚本；桌面端 Electron 下为 Kokoro 探测本机 Node.js 可执行文件；**不拼接外部命令、不执行用户输入** | 本机 |
-| **env** | 读取 `DSH_HOME`、`LOCALAPPDATA`、`PATH` 与可选 `HOTLINE_NODE` 等目录定位环境变量 | 本机 |
+- 只有回环地址（`127.0.0.1` / `::1`）可访问；状态变更端点校验同源与 `Sec-Fetch-Site`，并限流；局域网暴露需显式 `allowLan`（自担风险）。
+- 语音音频只上传给本机 DSH 宿主，由宿主调用 DeepSeek ASR/TTS；不会发给其他第三方（选择 Edge/OpenAI/MiMo 时按对应引擎发送）。本插件不保存音频文件。
+- 密钥只写宿主 `0600` 设置文件，`/settings`、`/config` 不回传明文；日志英文且脱敏。
+- KWS 模型来自 `pkufool/icefall-kws-zipformer-zh-en-3M-2025-12-20`（Apache-2.0），固定 revision 与 SHA 校验；下载受模型主机白名单与重定向校验约束。
+- 本插件不提供外部 MCP server，不执行系统级全局监听或悬浮层。
 
-- 进入语音模式后，输入框上方状态条的「复制诊断」会复制构建哈希、运行状态、部分设置与可用的阶段耗时。若状态条已隐藏，可在「设置 → 语音模式 → 显示与交互」打开。插件没有遥测上报，诊断快照不含音频或转写。
-- 远程 TTS 密钥只存宿主侧，读取接口仅返回布尔状态；内联第三方依赖版本与许可证清单见 [THIRD_PARTY_NOTICES.md](https://github.com/Qaaxaap/dsh-hotline/blob/main/plugin/dsh-hotline/THIRD_PARTY_NOTICES.md)，安全披露政策见 [SECURITY.md](https://github.com/Qaaxaap/dsh-hotline/blob/main/SECURITY.md)。
-- 本地语音模型由各自上游作者授权（源自 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 生态），本插件的 MIT 许可证不覆盖外部模型权重；商用前请核对所选模型的上游许可证。
+## 排障
 
----
+- **没有麦克风/状态条提示“进入语音模式失败”**：确认浏览器允许麦克风权限、页面有焦点，以及 `voice-input` bundle 已启用。
+- **识别失败**：`asr_not_ready` / `asr_sign_in_required` / `asr_service_missing` 等提示会显示在状态条；检查 DeepSeek 登录/API key 与 DSH 语音输入设置。需要时把 `asrBackend` 改为 `local` 或打开 `allowLocalFallback`。
+- **没有朗读**：默认 `readAloud=off`，只有 `hotline_speak` 会朗读；确认 DSH `read-aloud` bundle 已启用并选择 `deepseek-tts`；其他引擎需显式选择并下载对应模型。
+- **自打断**：外放且浏览器原生 AEC 未生效时，可把 `interruptMode` 设为 `hold` 或 `off`，或使用耳机。
+- **唤醒词不生效**：确认设置里有合法中文唤醒词、KWS 状态就绪；无唤醒词时只能用快捷键/按住 Ctrl。模型下载进度与失败原因显示在设置卡与状态条。
+- **混合版本提示**：升级插件后只刷新页面不重启宿主会出现界面与宿主 buildTag 不一致；重启 DSH 宿主。
 
-## 常见问题排查
-
-| 现象 | 排查与处理方式 |
-| --- | --- |
-| 点击麦克风提示权限被拒 | 在浏览器地址栏权限图标（iOS Safari 为系统设置 → Safari → 麦克风）允许麦克风；非本机访问必须使用 `HTTPS` 或 `localhost` 安全上下文 |
-| 模型下载缓慢或中断 | 模型支持断点续传；中国大陆网络在「设置 → 语音模式 → 高级 → 模型镜像」填写 `https://hf-mirror.com` 后重新进入即可续传 |
-| 按住说话不知道按哪个键 | 未开语音模式可直接**长按界面麦克风按钮**说话；用键盘时先进入语音模式，再长按 **`Ctrl`（macOS 为左下角 `⌃ Control`，非 `⌘ Command`）** ≥0.22 秒，待状态条显示「正在收音，松开发送」后说话 |
-| 默认 Edge 朗读无声或连续报错 | Edge 依赖微软在线服务；网络受限或服务波动时可在「设置 → 语音模式 → 朗读」一键切换为本地离线的 `vits` / `kokoro` 或已配密钥的在线预设（注：`0.7.23` 及更早历史版本因上游握手变更已失效，请升级至最新版） |
-| 桌面端选本地 Kokoro 提示需安装 Node.js | 在系统安装 Node.js `>=18`（或设置环境变量 `HOTLINE_NODE` 指向 `node` 可执行文件）后重启桌面端，或改用免外部运行时的 `vits` / `edge` |
-| 外放扬声器回声导致误打断 | 默认 `detect` 会在未检测到原生回声消除时自动改用长按打断；也可将打断方式显式设为 `manual`（朗读期按住麦克风或 `Ctrl` 打断），或将打断灵敏度调为 `0` 高门槛 |
-| 开启唤醒词后没反应 | 确认交互模式为 `toggle`（`hold` 模式下唤醒词不启用）；每次说完一句或打断后会自动回到待机态，可查看状态条实时转写确认识别字词（建议设置 3–4 字唤醒词） |
-
----
-
-## 开发与许可证
-
-本地开发使用 Node.js 22.18+ 的 22.x 版本和 pnpm 11，完整步骤见[贡献指南](https://github.com/Qaaxaap/dsh-hotline/blob/main/CONTRIBUTING.md#本地开发)。
+## 开发
 
 ```sh
 cd plugin/dsh-hotline
 pnpm install --frozen-lockfile
-pnpm run check:lib-drift  # 在 build 覆盖 lib 前校验已提交的产物
-pnpm run build            # 生成 lib/index.js、lib/index.d.ts、lib/client.js 及 worker 产物
-pnpm run typecheck        # 宿主与客户端双端 TypeScript 类型检查
-pnpm test                 # 运行全部单元测试、结构守卫与文档一致性门禁
+pnpm run build
+pnpm test
+# 仓库根
+just check
 ```
 
-本项目基于 [MIT 许可证](https://github.com/Qaaxaap/dsh-hotline/blob/main/plugin/dsh-hotline/LICENSE) 开源（`LICENSE` 保持标准 MIT 原文，便于许可证识别）；Hotline 派生自 [qishuilalala/dsh-voice-mode](https://github.com/qishuilalala/dsh-voice-mode)（MIT），更早的基础实现部分派生自 [haoku123/dsh-voice](https://github.com/haoku123/dsh-voice)（MIT），派生署名与范围说明见 [NOTICE](https://github.com/Qaaxaap/dsh-hotline/blob/main/NOTICE)。
+测试使用假的 `speechToText`/`textToSpeech`、假 KWS 后端与假浏览器音频，不调用真实付费接口，不下载大模型；真实 DeepSeek、真实麦克风与真实 Firefox 后台行为作为手工验收。
+
+许可证：MIT。上游归属与第三方声明见 [ACKNOWLEDGMENTS.md](https://github.com/Qaaxaap/dsh-hotline/blob/main/ACKNOWLEDGMENTS.md)、[NOTICE](https://github.com/Qaaxaap/dsh-hotline/blob/main/NOTICE)、[THIRD_PARTY_NOTICES.md](https://github.com/Qaaxaap/dsh-hotline/blob/main/plugin/dsh-hotline/THIRD_PARTY_NOTICES.md)。

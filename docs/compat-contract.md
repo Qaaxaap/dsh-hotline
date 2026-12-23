@@ -1,34 +1,32 @@
 # dsh-voice-mode 宿主与平台兼容性契约
 
-> 使用口径：本文按日期和版本记录真实回归结果，不代表未测宿主或硬件自动通过。当前包声明 `>=0.1.1-rc.2 <0.4.0-0`；现行发布状态见[首页](../README.md)。历史小节中的类型、端点和行号按其记录时点解读。
+> 使用口径：本文按日期和版本记录真实回归结果，不代表未测宿主或硬件自动通过。v1 只支持 DSH 0.3.x，当前包声明 `>=0.3.0-rc.2 <0.4.0-0`；现行发布状态见[首页](../README.md)。历史小节（§1–§39，0.1/0.2 与 0.3 早期）按记录时点解读，仅作证据归档，不再构成支持承诺。
 
-## 现行验证集与跨平台矩阵（2026-12-16）
+## 现行验证集与跨平台矩阵（2026-12-23）
 
-默认验证集取 **engines.dsh 下界 + 当前已验证上界 + 每条小版本线最新已验证版本 + 上游当前 latest/next** 去重。当前下界为 `0.1.1-rc.2`、已验证上界为 `0.3.0-rc.3`（registry 当前 `latest=0.3.0-rc.3`、`next=0.3.0-rc.3`、`alpha=0.3.0-alpha.1`）。
+v1 只支持 DSH **0.3.x**。当前下界为 `0.3.0-rc.2`、已验证上界为 `0.3.0-rc.2`（本机安装并完成端到端验证的 DSH 版本）。历史 0.1/0.2 的 34 版验证记录保留在下文各节，不再纳入支持矩阵；0.3.0-rc.3 及之后的新版本需补验后才扩大承诺。
 
-默认 11 版：`0.1.1-rc.2`、`0.1.2-rc.1`、`0.1.5-rc.3`、`0.1.6-alpha.2`、`0.1.7-rc.2`、`0.2.0-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.5`、`0.2.3-alpha.4`、`0.3.0-rc.3`（以 `scripts/verify-dual.sh` 的 `DEFAULT_VERSIONS` 为单一真源，`scripts/check-anchors.mjs` 默认目标与 `.github/workflows/ci.yml` 类型矩阵同步对齐）。每版检查 9 个 `dsh.client.inject` 锚点和 host/client 双端类型；其中 10 个核心做隔离 runtime 冒烟（`0.1.2-rc.1` 历史未入核心冒烟，如实保留边界；`0.3.0-rc.3` 需 Node 24 运行宿主）。历史全集共 **34 版**锚点/双端类型 + **31 个核心**隔离冒烟；每日上游版本巡检由 `.github/workflows/dsh-version-check.yml` 自动比对。
+默认 1 版：`0.3.0-rc.2`（以 `scripts/verify-dual.sh` 的 `DEFAULT_VERSIONS` 为单一真源，`scripts/check-anchors.mjs` 默认目标与 `.github/workflows/ci.yml` 类型矩阵同步对齐）。每版检查 8 个 `dsh.client.inject` 锚点和 host/client 双端类型；1 个核心做隔离 runtime 冒烟。历史全集共 **1 版**锚点/双端类型 + **1 个核心**隔离冒烟；历史 1 版归档（0.1/0.2 的更多版本见 §1–§39 与 docs/archive）。每日上游版本巡检由 `.github/workflows/dsh-version-check.yml` 比对 upstream latest/next 与现行支持集。
 
 ### 运行时、架构与客户端兼容边界
 
 | 维度 | 支持范围与机制 | 降级与已知边界 |
 | --- | --- | --- |
-| **dsh 宿主版本** | `>=0.1.1-rc.2 <0.4.0-0`（现行 11 版 CI 类型矩阵与锚点守卫，历史 34 版归档） | `≤0.1.6` 走 `ctx.settings.register`；`≥0.1.7` 走 `$DSH_HOME/voice-mode.settings.json` 覆盖层与 `/voice-mode/settings`，热切换行为一致；`<0.4.0-0` 防止未验证 0.4 线预发布被自动放行（0.3.x 宿主自身要求 Node 24+） |
-| **Node.js 运行时** | `>=18.0.0`（CI 实测 Node 18 / 22 安装与导入，发布环境 Node 24；仓库单测直引 `.ts` 需 Node ≥22.18） | 官方 Electron 桌面端内运行本地 `kokoro` 时自动探测系统 `PATH` 或 `HOTLINE_NODE` 上的独立 Node ≥18 子进程；未安装独立 Node 时返回 `kokoro_needs_node` 可操作提示 |
-| **操作系统与 CPU 架构** | WASM 识别（zipformer2 + Silero VAD + SenseVoice）与纯 WASM 本地 `vits` 跨平台通用；原生 `kokoro`（`sherpa-onnx-node`）预编译覆盖 macOS `arm64/x64`、Linux `x64/arm64`（glibc）、Windows `x64/ia32` | `sherpa-onnx-node` 仅在选择 `kokoro` 时按需动态加载：Windows `arm64` 或 Linux `musl` 等无预编译原生插件的平台不会拖崩 `vits` 或在线引擎 |
-| **桌面端与浏览器** | DSH 官方桌面端（Electron）、Chrome / Edge 103+、Firefox 100+、Safari 16+（要求安全上下文 `localhost` / `HTTPS` / `dsh-app://`） | 采集优先 `AudioWorklet`、自动回退 `ScriptProcessor` 并按实际采样率重采样；Safari/耳机无原生 `echoCancellation` 时自动启用 `NlmsAec` 并在 `detect` 档回落朗读期手动打断；macOS 兼容 `ctrl+click` 右键防误触；触屏粗指针自动展示旁侧 `⋯` 快捷菜单 |
+| **dsh 宿主版本** | `>=0.3.0-rc.2 <0.4.0-0`（现行 1 版 CI 类型矩阵与锚点守卫；历史 0.1/0.2 归档） | 不再兼容 0.1/0.2；旧宿主、旧 `settingsScope`、旧 `dsh-client-ui-settings-plugins` 注入不再支持；`<0.4.0-0` 防止未验证 0.4 线预发布被自动放行 |
+| **Node.js 运行时** | `^24.22.3 \|\| >=26.13.1`（DSH 0.3.x 的 engines 要求；devShell 用 Node 24.22.3） | 测试直接引用 `.ts`；不使用旧 Node 18/22 运行宿主 |
+| **操作系统与 CPU 架构** | WASM 本地 ASR/VAD/TTS 与原生 `kokoro`（仅显式选择时加载） | KWS 使用 `sherpa-onnx-node`（原生）；不支持时 KWS 报错，快捷键/按住 Ctrl/直接说话仍可用 |
+| **桌面端与浏览器** | DSH 官方桌面端（Electron）、Chrome / Edge、Firefox、Safari 16+（要求安全上下文） | 采集优先 `AudioWorklet`，回退 `ScriptProcessor`；原生 AEC 不生效时用自研 NLMS 与 `interruptMode=hold/off`；后台自动播放受浏览器策略限制 |
 
 在插件目录手工复验：
 
 ```bash
-bash scripts/verify-dual.sh --list          # 当前默认 11 版集合
-bash scripts/verify-dual.sh --list --full   # 34 版历史全集
-bash scripts/ensure-core.sh 0.2.2-rc.5      # 准备指定版本隔离核心
-bash scripts/verify-dual.sh 0.2.2-rc.5      # 复验指定版本（锚点 + 双端类型 + 隔离冒烟）
-bash scripts/verify-dual.sh --full          # 34 版锚点/双端类型 + 31 核心冒烟
-bash scripts/typecheck-dual.sh 0.2.2-rc.5   # 仅复验该版 host/client 类型
+bash scripts/verify-dual.sh --list          # 当前支持集（0.3.0-rc.2）
+bash scripts/ensure-core.sh 0.3.0-rc.2      # 准备指定版本隔离核心
+bash scripts/verify-dual.sh                 # 锚点 + 双端类型 + 隔离冒烟
+bash scripts/typecheck-dual.sh 0.3.0-rc.2   # 仅复验 host/client 类型
 ```
 
-核心路径可用 `HOTLINE_CORE_ROOT` 指向测试目录；单个自定义入口仍用 `smoke-runtime.sh <bin.js> <port>`。历史 `0.1.2-rc.1`、`0.1.5-rc.1`、`0.1.7-alpha.1` 在全集台架里只有锚点/类型层；历史 L3 客户端环境缺口和 L4/真机未验项仍以各节记录为准。默认选版缩减不等于补齐证据，支持声明与运行时默认值均不改变。
+`HOTLINE_CORE_ROOT` 可指向测试目录；单个自定义入口用 `smoke-runtime.sh <bin.js> <port>`。真实 DeepSeek ASR/TTS、真实麦克风/KWS/Firefox 后台行为为手工验收，见 [执行计划](plan/2026-12-17-hotline-execution.md)。
 
 ## 1. 接口面全枚举（第一性原理）
 
@@ -897,7 +895,7 @@ class AgentDefaultModelConfig extends Service {
 | 层 | 0.2.3-alpha.2 | 根因 |
 |---|---|---|
 | L1 锚点（9 个 client.inject） | ❌ **8/9** | `@deepseek-ai/dsh-client-ui-settings-plugins` 在 0.2.3 线**不再发布**（该包最高版本停在 `0.2.2-rc.5`）；`@deepseek-ai/dsh-web-app@0.2.3-alpha.2` 的依赖表已**移除**该包（`0.2.2-rc.5` 中仍存在） |
-| L2 双 typecheck（host+client） | ❌ host 1 error，client 通过 | `AssembledSection` 新增**必填** `order: number`（`dsh-system-prompt@0.2.3-alpha.2` `lib/types/index.d.ts:103`；`0.2.2-rc.5` 同文件**无** `order` 字段）→ `src/index.ts:860-869` 的 `system-prompt/assemble` 注入 `{name,text}` 缺 `order` |
+| L2 双 typecheck（host+client） | ❌ host 1 error，client 通过 | `AssembledSection` 新增**必填** `order: number`（`dsh-system-prompt@0.2.3-alpha.2` `lib/types/index.d.ts:103`（历史时点）；`0.2.2-rc.5` 同文件**无** `order` 字段）→ `src/index.ts:860-869`（历史时点） 的 `system-prompt/assemble` 注入 `{name,text}` 缺 `order` |
 | L3 runtime 冒烟 | ⏸ 未跑 | L1/L2 前置失败，按纪律不伪造通过 |
 | L4 真 LLM 闭环 | ⏸ 未跑 | 沿既有口径（账户 `is_available=false`） |
 

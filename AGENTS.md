@@ -1,15 +1,15 @@
 # Hotline 项目指南
 
-Hotline 为 DeepSeek Harness（DSH）的当前会话提供语音入口：review 代码时，用语音追问写这段代码的会话，并听它回答。仓库是 [qishuilalala/dsh-voice-mode](https://github.com/qishuilalala/dsh-voice-mode) v0.7.55 的 MIT fork。当前代码仍处于上游基线，改造尚未开始。
+Hotline 为 DeepSeek Harness（DSH）的当前会话提供语音入口：review 代码时，用语音追问写这段代码的会话，并听它回答。仓库是 [qishuilalala/dsh-voice-mode](https://github.com/qishuilalala/dsh-voice-mode) v0.7.55 的 MIT fork；v1 改造已按需求实现，待发布。
 
-本文件（AGENTS.md）是项目级协作说明，供维护者和贡献者使用，也写给在本仓库工作的 coding agent。文件随仓库提交，不要加入 `.gitignore`。开发与提交流程见 [CONTRIBUTING.md](CONTRIBUTING.md)，当前基线架构见 [CONTEXT.md](CONTEXT.md)，Hotline 的目标架构和实施阶段见[改造计划](docs/plan/2026-12-17-hotline-plan.md)，用户确认的需求见[需求规格](docs/plan/2026-12-17-hotline-requirements.md)。
+本文件（AGENTS.md）是项目级协作说明，供维护者和贡献者使用，也写给在本仓库工作的 coding agent。文件随仓库提交，不要加入 `.gitignore`。开发与提交流程见 [CONTRIBUTING.md](CONTRIBUTING.md)，当前架构见 [CONTEXT.md](CONTEXT.md)，实现见[实现设计](docs/plan/2026-12-17-hotline-implementation.md)，批次与审查见[执行计划](docs/plan/2026-12-17-hotline-execution.md)，用户确认的需求见[需求规格](docs/plan/2026-12-17-hotline-requirements.md)。
 
 ## 当前状态
 
-- 基线是上游 `dsh-voice-mode` v0.7.55。项目身份与路径已改为 `dsh-hotline`：根与插件包名 `dsh-hotline`，插件目录 `plugin/dsh-hotline/`，Cordis row id 与 host 导出 `name` 为 `hotline`，客户端构建 id 为 `dsh-hotline`，HTTP 前缀 `/hotline`，设置命名空间与文件为 `hotline` / `hotline.settings.json`，模型缓存在 `~/.cache/dsh-hotline/models`（Windows `%LOCALAPPDATA%\dsh-hotline\models`）。
-- 当前识别是本地的流式 ASR（zipformer2，可选 SenseVoice）。朗读默认使用 Edge 在线服务，唤醒词靠识别出的文本匹配。
-- 计划中的 DeepSeek 云端语音、本地 KWS、后台监听和连续追问都没有实现。根 [README.md](README.md) 区分“当前基线支持什么”和“改造后的目标”。修改文档时保留这个区分。
-- 旧 `dsh-voice-mode` 设置不迁移：改名后首次启动使用默认配置，旧设置文件不读取也不删除。DSH 支持范围是否收窄另行确认；唤醒词、KWS 模型和连续追问窗口同样待定。相关讨论见[改造计划](docs/plan/2026-12-17-hotline-plan.md)和[基建审计](docs/plan/2026-12-17-fork-infrastructure.md)。
+- 版本仍为 `0.7.55`（最新已发布基线）；v1 改造在工作区实现，尚未发布 npm 或推 tag。项目身份为 `dsh-hotline`：根与插件包名 `dsh-hotline`，插件目录 `plugin/dsh-hotline/`，Cordis row id 与 host 导出 `name` 为 `hotline`，客户端构建 id 为 `dsh-hotline`，HTTP 前缀 `/hotline`，设置命名空间与文件为 `hotline` / `hotline.settings.json`，模型缓存为 `~/.cache/dsh-hotline/models`。
+- v1 行为：默认 DeepSeek ASR/TTS（DSH `speechToText`/`textToSpeech`），本地 KWS 中文唤醒词（`pinyin-pro` + ModelScope 固定 revision 模型），host 中心监听（一个收音页、后台监听、唤醒词/按住 Ctrl/直接说话、预览/Esc、打断/停止、后续窗口、全局串行 TTS 与 `hotline_speak`），以及新浏览器控制器/UI 与设置面板。旧流式识别/草稿发送/toggle-hold-once/文本唤醒词/文本匹配已退役。
+- 默认不自动朗读；`hotline_speak` 按需朗读。只支持 DSH 0.3.x 与 Node `^24.22.3 || >=26.13.1`；旧 `dsh-voice-mode` 设置不迁移、不读取、不删除。历史 0.1/0.2 证据保留在 `docs/compat-contract.md` 与 `docs/archive/`。
+- 真实 DeepSeek 计费/效果、真实麦克风/KWS/Firefox 后台等尚未真机验收，见[执行计划](docs/plan/2026-12-17-hotline-execution.md)。
 
 ## 先读这些
 
@@ -17,7 +17,8 @@ Hotline 为 DeepSeek Harness（DSH）的当前会话提供语音入口：review 
 - [CONTRIBUTING.md](CONTRIBUTING.md)：环境要求、构建、检查、提交和发布流程。
 - [Hotline 改造计划](docs/plan/2026-12-17-hotline-plan.md)：证据基线、目标架构、阶段和未决问题。
 - [Fork 基建审计](docs/plan/2026-12-17-fork-infrastructure.md)：改名影响面与发布风险。
-- [CONTEXT.md](CONTEXT.md)：上游基线的架构、不变量和设置语义，描述的是现有本地语音链路。
+- [CONTEXT.md](CONTEXT.md)：v1 运行链路、不变量与设置语义。
+- [实现设计](docs/plan/2026-12-17-hotline-implementation.md) 与 [执行计划](docs/plan/2026-12-17-hotline-execution.md)：模块契约、批次和审查记录。
 - [plugin/dsh-hotline/README.md](plugin/dsh-hotline/README.md) 与 [README.en.md](plugin/dsh-hotline/README.en.md)：当前基线面向使用者的说明，基于上游文档并已同步 Hotline 身份与路径。
 
 ## 仓库结构
@@ -29,21 +30,20 @@ Hotline 为 DeepSeek Harness（DSH）的当前会话提供语音入口：review 
 - 本地开发基建：[flake.nix](flake.nix) 与 [flake.lock](flake.lock) 提供 Nix devShell，[.envrc](.envrc) 供 direnv 加载，[justfile](justfile) 定义常用任务，[.githooks/](.githooks/) 存放 Git 钩子。
 - [CONTEXT.md](CONTEXT.md) 与 [docs/CONTEXT.md](docs/CONTEXT.md) 记录基线架构和历史索引。Hotline 改造后的目标以计划为准。
 
-## 计划中的改造
+## v1 已确定的设计（已实现，待发布）
 
-计划采用以下主方案。这些改动尚未实现。进入相应阶段前先确认未决问题：
-
-- 识别与朗读优先使用 DSH 的 `speechToText`（`deepseek-asr`）和 `textToSpeech`（`deepseek-tts`）。凭据通过 `ctx.deepseekAuth` 复用 DSH 的账号或 API key。Hotline 不新增 key 设置，也不读取凭据文件。
-- 本地只保留小型 KWS 唤醒模型和必要的 VAD。默认路径不再下载或加载 zipformer2（约 160 MB）、SenseVoice（约 228 MB）和本地 TTS 模型。
-- DeepSeek ASR 只接受整段 WAV，没有流式 partial。唤醒后先由 VAD 确定端点，最终文本返回后再写回草稿或发送。“边说边出字”不再是默认体验。
-- 语音绑定当前 DSH 会话。不新开会话，不走 ACP 或 SDK 另起 Agent，不做多 Agent 订阅广播。
-- 浏览器页面保持打开时，失焦或隐藏后仍应能唤醒、收音、发送和朗读。先改客户端逻辑并在 Firefox 实测。浏览器做不到时再评估 host 侧采集。
-- 云端 ASR 按时长计费，TTS 按字符计费。已经提交的付费请求不要自动重试。ASR 最终结果需要幂等缓存。服务不可用时显示错误，不静默回退到本地重模型。
-- 其他浏览器、桌面端和其他 DSH 版本的支持范围要在实测后写进文档。不要默认沿用上游的宽兼容声明。
+- 识别与朗读默认使用 DSH 的 `speechToText`（`deepseek-asr`）与 `textToSpeech`（`deepseek-tts`），复用 DSH 登录/API key；不新增独立密钥设置、不读取凭据文件。
+- 本地只保留小型 KWS 唤醒模型（sherpa-onnx zh-en 3M，ModelScope 固定 revision/SHA）与可选 Silero VAD；本地流式 ASR 与本地 TTS 只在显式选择或打开回退时下载/加载。
+- DeepSeek ASR 为整段 WAV、非流式，120 秒 / 8MiB 上限；识别期间只显示“正在收音”和波形，完成后有焦点页约 2 秒预览（Esc 取消），无焦点页直接发送。
+- 唤醒词先由 `pinyin-pro` 转 token 并对照模型 `tokens.txt` 严格校验；只支持中文词，不支持英文名或每词训练。用户设置优先于 Agent 注册；独占/群发绑定、默认目标、10 秒后续窗口。
+- 语音消息发给当前目标/唤醒词绑定会话/刚才朗读的会话；`runningMessageMode=steer|queue|cancel`（默认 steer）；取消只停止尚未提交的句子，已提交的 DeepSeek 请求不重试、不中止。
+- 朗读默认关闭（`readAloud=off`），`hotline_speak` 阻塞到播放结束或被用户打断；`voice` 朗读语音会话，`always` 朗读全部会话；全局串行队列。
+- 浏览器页面保持打开时失焦/隐藏仍可收音与播放（受浏览器自动播放/后台策略限制）；一个页面作为收音页，关闭后自动换页；后台停止播放用开口打断或唤醒词。
+- 只支持 DSH 0.3.x 与 Node `^24.22.3 || >=26.13.1`；旧 `dsh-voice-mode` 设置不迁移、不读取。真实 DeepSeek 计费、真实麦克风/KWS/Firefox 后台为手工验收项。
 
 ## 开发与验证
 
-项目提供 Nix devShell、direnv、Just 任务和 Git 钩子，完整说明见 [CONTRIBUTING.md](CONTRIBUTING.md)。开发测试使用 Node.js 22.18 或以上的 22.x 版本和 pnpm 11。运行时声明以根目录与插件的包清单为准。
+项目提供 Nix devShell、direnv、Just 任务和 Git 钩子，完整说明见 [CONTRIBUTING.md](CONTRIBUTING.md)。开发测试使用 Node.js `^24.22.3 || >=26.13.1` 和 pnpm 11。运行时声明以根目录与插件的包清单为准。
 
 进入 devShell 或加载 direnv 后，从仓库根目录运行 Just 任务。首次执行 `just setup`，它会安装依赖并启用钩子；`just check` 运行完整本地检查。
 
@@ -77,7 +77,7 @@ just check
 
 ## 兼容、发布与归属
 
-- 当前兼容声明沿用上游的宽区间：`dsh 0.1.1-rc.2` 至 `0.3.0-rc.3` 已验证，`engines.dsh` 上界到 `0.4.0` 之前。接入 DSH 语音服务会改变这个范围。收窄时同步更新 `engines.dsh`、CI 矩阵和文档。不要删减兼容证据来让检查变绿。
+- 当前 v1 只支持 DSH 0.3.x：`engines.dsh >=0.3.0-rc.2 <0.4.0-0`，Node `^24.22.3 || >=26.13.1`；支持矩阵 1/1/1（2026-12-23 起）。0.1/0.2 历史证据保留在 `docs/compat-contract.md` 与 `docs/archive/`，不要删减兼容证据来让检查变绿。
 - [.github/workflows/release.yml](.github/workflows/release.yml) 的发布目标、工作目录与 Release 标题已改为 `dsh-hotline`。npm 发布尚未处理；在发布目标、包名和仓库守卫确认前，不推送 `v*` tag，也不手动触发 release。不要复用上游的 npm 令牌或 Trusted Publisher。
 - 正式发布前按 CONTRIBUTING 的流程校验构建标签、版本、CHANGELOG、发布声明和安装形态。
 - `LICENSE` 保留上游 MIT 原文，不改写。上游和本 fork 的版权、派生关系与第三方许可记录在 [NOTICE](NOTICE)、[ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md) 和 [THIRD_PARTY_NOTICES.md](plugin/dsh-hotline/THIRD_PARTY_NOTICES.md)。不要删除上游归属。

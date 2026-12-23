@@ -36,13 +36,13 @@
 
 | 主题 | 当前事实 | 证据（路径 + 符号） |
 | --- | --- | --- |
-| 会话绑定 | 宿主维护全局单活 `activeVoiceSession` 和一个可见焦点 `focusedSessionId`；客户端通过 `/toggle` 把语音模式绑定到当前 session，并通过 `/focus` 报告可见会话（用于 readAloud）；消息仍由当前会话的输入动作插入/发送。已有 `llm/stream` tap 把活跃会话的回复分段送入 TTS。 | `src/index.ts` 的 `activeVoiceSession`、`focusedSessionId`、`BASE_PATH`、`/toggle`、`/focus`、`llm/stream` 监听；`src/client.tsx` 的 `createVoiceBus`、`setFocusedSession`；`src/steer-submit.ts` 的 `trySteerSubmit` |
+| 会话绑定 | 宿主维护全局单活 `activeVoiceSession` 和一个可见焦点 `focusedSessionId`；客户端通过 `/toggle` 把语音模式绑定到当前 session，并通过 `/focus` 报告可见会话（用于 readAloud）；消息仍由当前会话的输入动作插入/发送。已有 `llm/stream` tap 把活跃会话的回复分段送入 TTS。 | `src/index.ts`（历史时点：符号已移除） 的 `activeVoiceSession`、`focusedSessionId`、`BASE_PATH`、`/toggle`、`/focus`、`llm/stream` 监听；`src/client.tsx`（历史时点：符号已移除） 的 `createVoiceBus`、`setFocusedSession`；`src/steer-submit.ts` 的 `trySteerSubmit` |
 | ASR | 宿主侧流式 ASR：zipformer2 流式模型（`MODEL_REPO`）、Silero VAD（`VAD_REPO`）和可选 SenseVoice 定稿模型（`SENSE_REPO`）。客户端把 16 kHz f32 PCM 上传 `/asr`，宿主返回 partial/`endpoint`/`isSpeech`；客户端依赖 partial 做字幕和唤醒词判断。 | `src/asr-host.ts` 的 `createAsrRuntime`、`handleAsrRequest`、`AsrRuntimeOptions`、`MODEL_REPO`、`VAD_REPO`、`SENSE_REPO`；`src/asr.ts` 的 `createAsrEngine`、`AsrEngine`、`AsrState` |
 | 唤醒词 | 客户端用 `matchWakeWord(partial, wakeWord)` 在流式 partial 文本上匹配；`wakeWord` 为空或 `mode` 不是 `toggle` 时不启用；最终文本用 `stripWakePrefix` 裁掉词头。没有专用 KWS 模型。 | `src/wakeword.ts` 的 `matchWakeWord`、`stripWakePrefix`、`normalizeWake`；`src/asr.ts` 的 `wakeEnabled`、`wakeConsumed` 和唤醒分支 |
 | 朗读 | `TtsEngine` 返回整句 `Buffer` 与 MIME；`TtsQueue` 按句合成、经 SSE `audio` 帧发给客户端；已有引擎包括 Edge、本地 VITS/Kokoro、OpenAI 兼容和 MiMo。默认 `ttsEngine` 是 `edge`。 | `src/tts-queue.ts` 的 `TtsEngine`、`TtsQueue`、`TtsChunkFrame`；`src/index.ts` 的 `makeEngine`、`llm/stream` tap、SSE `broadcast('audio', ...)`；`src/client.tsx` 的 SSE `audio` 监听 |
 | 设置与持久化 | 默认 `ttsEngine: 'edge'`、`senseVoice: true`、`wakeWord: ''`；当前身份下设置保存在 `$DSH_HOME/hotline.settings.json`（`SETTINGS_FILE_NAME`），命名空间为 `hotline`；模型缓存默认在 `~/.cache/dsh-hotline/models`。 | `src/index.ts` 的 `VOICE_SETTINGS_DEFAULTS`、`SETTINGS_KEYS`、`NS_HOTLINE`；`src/settings-store.ts` 的 `SETTINGS_FILE_NAME`、`settingsFilePath`；`src/models.ts` 的 `ensureModelFile` 模型缓存常量 |
-| 浏览器失焦 | 当前客户端在 `document.hidden` 时明确停止采集：`onVisibility` 分支调用 `engine.flushAndStop(3000)`、设置 `pausedForHiddenRef`、取消 auto-send；页面重新可见时才恢复。`window.blur` 只取消 `hold` 模式的 Ctrl 收音。可见页面失去键盘焦点但不隐藏时，代码本身没有立刻停麦。 | `src/client.tsx` 的 `onVisibility`、`onVisibilityChange`、`onBlur`、`pausedForHiddenRef`、`hiddenFlushRef` |
-| 主动焦点上报 | 客户端一般在会话挂载或页面可见时上报 `/focus`；SSE 重连时仅在页面可见时补报。隐藏页面可能不会重新上报可见会话。 | `src/client.tsx` 中 `setFocusedSession` / `postFocus` 的调用、`visibilitychange` 分支；`src/index.ts` 的 `/focus` 处理 |
+| 浏览器失焦 | 当前客户端在 `document.hidden` 时明确停止采集：`onVisibility` 分支调用 `engine.flushAndStop(3000)`、设置 `pausedForHiddenRef`、取消 auto-send；页面重新可见时才恢复。`window.blur` 只取消 `hold` 模式的 Ctrl 收音。可见页面失去键盘焦点但不隐藏时，代码本身没有立刻停麦。 | `src/client.tsx`（历史时点：符号已移除） 的 `onVisibility`、`onVisibilityChange`、`onBlur`、`pausedForHiddenRef`、`hiddenFlushRef` |
+| 主动焦点上报 | 客户端一般在会话挂载或页面可见时上报 `/focus`；SSE 重连时仅在页面可见时补报。隐藏页面可能不会重新上报可见会话。 | `src/client.tsx`（历史时点：符号已移除） 中 `setFocusedSession` / `postFocus` 的调用、`visibilitychange` 分支；`src/index.ts` 的 `/focus` 处理 |
 | 宿主依赖 | 目前 `inject` 只有 `webServer`、`settings`、`sessions`；尚未使用 DSH 的语音服务。 | `src/index.ts` 的 `inject` 导出；当前 `package.json` 的依赖与运行时外部包 |
 
 ### 2.2 DSH 提供的语音服务（主方案依据）
@@ -178,7 +178,7 @@
 
 ### Phase 5：背景监听、连续追问与真机闭环
 
-- 动作：实现 `backgroundListening`（默认开启/可关闭），修改 `src/client.tsx` 的 `onVisibility`、`pausedForHiddenRef` 隐藏停麦逻辑、隐藏期间焦点上报/SSE 重连和 host owner 让出逻辑；按当前用户目标评估“一次唤醒后在一段时间内可连续追问”的 follow-up 窗口（先做可配置项，默认值由真机确认）；验证打断、空闲退出、切会话让出、自动发送。
+- 动作：实现 `backgroundListening`（默认开启/可关闭），修改 `src/client.tsx`（历史时点：符号已移除） 的 `onVisibility`、`pausedForHiddenRef` 隐藏停麦逻辑、隐藏期间焦点上报/SSE 重连和 host owner 让出逻辑；按当前用户目标评估“一次唤醒后在一段时间内可连续追问”的 follow-up 窗口（先做可配置项，默认值由真机确认）；验证打断、空闲退出、切会话让出、自动发送。
 - 验收：在用户 Firefox 上完成 5.2 的手工清单；页面打开但失焦/隐藏时仍能用唤醒词完成一次追问并听到回答；关闭页面或退出语音模式后释放麦克风；不出现跨会话文本或音频；若 Firefox 后台失败，记录证据并转入 host 采集 fallback 的独立设计评审，不在本阶段偷偷加系统级监听。
 
 ### Phase 6：文档、清理与最终回归

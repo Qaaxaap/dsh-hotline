@@ -16,6 +16,8 @@ Hotline（仓库 `dsh-hotline`）直接派生自 [qishuilalala/dsh-voice-mode](h
 
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）——本地语音识别、VAD 与本地语音合成推理。
 - [msedge-tts](https://github.com/Migushthe2nd/MsEdgeTTS)（MIT）——Edge 在线朗读客户端。
+- [pinyin-pro](https://github.com/zh-lx/pinyin-pro)（MIT）——中文唤醒词转声母/韵母 token。
+- [icefall-kws-zipformer-zh-en-3M-2025-12-20](https://www.modelscope.cn/models/pkufool/icefall-kws-zipformer-zh-en-3M-2025-12-20)（Apache-2.0，作者 pkufool）——本地 KWS 唤醒词模型；下载时固定 revision `541d04e28be57efc6fdf46a341da09e043a37b52` 并逐文件校验 SHA，运行时按需缓存，不随插件分发。模型文本与许可归属见模型仓库；第三方声明补充见 [THIRD_PARTY_NOTICES.md](plugin/dsh-hotline/THIRD_PARTY_NOTICES.md)。
 - DeepSeek Harness（DSH）——本插件的宿主与集成目标。
 - `@voice-mode/core`（MIT）等随包内联的第三方包——完整列表与许可全文见 [THIRD_PARTY_NOTICES.md](plugin/dsh-hotline/THIRD_PARTY_NOTICES.md)。
 

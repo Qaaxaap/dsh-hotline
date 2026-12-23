@@ -1,43 +1,39 @@
-# 当前恢复点（2026-12-17）
+# 当前恢复点（2026-12-23）
 
-> 本文件是唯一任务恢复点，按状态重写，保持 ≤120 行，不追加流水账。早期批次记录见[旧账本档案](archive/STATE-until-2026-11-12.md)，阶段性计划与审查记录见[历史归档](../archive/README.md)。
+> 本文件是唯一任务恢复点，按状态重写，保持 ≤120 行。历史批次记录见[旧账本档案](archive/STATE-until-2026-11-12.md)。
 
 ## 当前版本与发布状态
 
-- 最新正式版为 `v0.7.55`（2026-12-15；发布主提交 `5a3dbdf`，tag `v0.7.55` 指向 lib 提交 `705d5f7`；npm `latest=0.7.55`（gitHead `705d5f7`）、GitHub Release 已生成）。该版为**修复 + 治理**：设置生效时机与待生效提示对齐（`mode`/`autoSend`/快捷键即时生效、镜像订阅刷新）、缺 Key 提示生命周期与配置层密钥来源文案、发布门补到 tag 发布路径（双产物标签 + `check:lib-drift`）、`host-fixes` 加速；无兼容矩阵/依赖/engines 变更。上一正式版为 `v0.7.54`（Issue #83 修复 + 0.3.0-rc.2 兼容，矩阵 11/33/30）。
-- 兼容上界推进到 dsh **`0.3.0-rc.3`**：现行矩阵 11/34/31（默认 11 版、历史全集 34 版、核心冒烟 31）；四层实证见[兼容契约 §39](../compat-contract.md)（§38 为 0.3.0-rc.2）。
-- 构建使用 [vendor](../../plugin/dsh-hotline/vendor) 内锁定的 `@voice-mode/core@0.1.0` 压缩包，`lib/` 产物与源码分提交。
-- 依赖维护（2026-12-16，Dependabot 合并，无版本发布）：`sherpa-onnx` / `sherpa-onnx-node` 2.0.4（真实模型离线闸 10/10）、`@deepseek-ai/cordis` 4.2.0、`@deepseek-ai/schemastery` 3.20.0、`playwright-core` 1.66.0、`@types/node` 26.6.12；`lib/` 随内联依赖重建（main `b10c0e0`）。
+- 最新已发布版本仍为 `v0.7.55`（上游 `dsh-voice-mode` 基线；CHANGELOG 最新已发布段）。v1 改造在工作区实现，尚未发布、未推 tag；`package.json` 版本暂保持 `0.7.55`，待发布时统一滚动。
+- v1 改造状态与提交记录见 [执行计划](../plan/2026-12-17-hotline-execution.md)。
+- 兼容性已收窄到 DSH **0.3.x**：`engines.dsh >=0.3.0-rc.2 <0.4.0-0`；Node `^24.22.3 || >=26.13.1`；支持矩阵 1/1/1（`0.3.0-rc.2`），历史 0.1/0.2 证据保留在 [兼容契约](../compat-contract.md) 与归档。
+- `dsh.client.inject` 为 8 个锚点（移除 `@deepseek-ai/dsh-client-ui-settings-plugins`）；devShell 使用 Node 24.22.3。
 
 ## 本机运行态与部署边界
 
-- **安装与构建**：正式包发布后用 `dsh plugin --profile web add dsh-hotline` 安装，`web` 按实际 profile 替换；npm 发布尚未处理，当前按源码安装。源码安装、重建与提交产物见[贡献指南](../../CONTRIBUTING.md#本地开发)。
-- **生效方式与升级**：浏览器侧 bundle 按请求读盘（刷新页面即生效）；宿主入口产物在进程启动时加载（**需重启宿主**）。只刷新不重启会形成「界面新、宿主旧」的混合版本，宿主侧修复静默不生效；插件自 0.7.49 起会在版本不一致时提示刷新/重启。
+- **安装与构建**：npm 发布尚未处理，当前按源码安装；源码安装、重建与提交产物见[贡献指南](../../CONTRIBUTING.md#本地开发)。
+- **生效方式与升级**：浏览器侧 bundle 按请求读盘（刷新页面即生效）；宿主入口在进程启动时加载（**需重启宿主**）。只刷新不重启会形成“界面新、宿主旧”的混合版本，状态条会提示 buildTag 不一致。
 - **回滚锚点**：上一正式版本 `v0.7.54`，当前正式版本 `v0.7.55`。
 
 ## 后续工作重点
 
-- **真机验收仍是最大缺口**：近几个版本（v0.7.46 起的运行时栈、v0.7.47+ 的尾句与重播修复）行为证据来自自动化与真实模型离线闸；[四项必过清单](../qa/must-verify-manually.md)与真实麦克风启动/退出、`0.2.3` 线上的真实语音往返均待维护者复核，失败即开补丁 PR。
-- **L4（真实 LLM 回复→朗读闭环）自动化子集已闭环**（2026-11-27）：`npm run verify:l4` 用真实 LLM 通道取回复 → 交 MiMo 引擎合成 → 断言音频字节/容器格式/延迟并做密钥外泄自检；无凭据时跳过（非通过）。**仍非真机验收**：不覆盖收音、播放与听感，详见 [L4 回归说明](../qa/l4-real-llm.md)。
-- **[11 月实施规划](../plan/plan-2026-11.md) 窗口已续期至 12-22**（2026-12-08 续期，用户授权自主规划）：优先 MiniMax 配额/模型路由治理（M4 与 M3.1-Flash 分层、Go 兜底策略、配额告警）；并行推进四项真机必过清单、上游兼容巡检与 Issue #15 未闭环项。
-- 持续跟进 `@deepseek-ai/dsh` 上游（每日巡检工作流 + `npm run check:engines` 双保险）；`0.1.3` 线为已登记未验证，若要收编按脚本注释路径补验。
-- **DSH Store 上架状态长期跟进**（`npm run check:store`）：商店 8 小时自动复检我们的默认分支，我们会比对状态与原因清单；已修掉 `LICENSE` 被识别为 NOASSERTION 的问题（GitHub 现为 MIT），其余「运行依赖供应链 / 权限信号 / 动态加载」属高权限项目的人工评审档。机制与判据见 [上架跟进说明](../qa/dsh-store-submission.md)。
-- 观察线上反馈：重点是 **2.0.4 运行时栈**下的识别延迟、60s 长段定稿完整度、manual 外放自打断，以及 Issue #78 尾句问题在真实外放回声环境下的复测。
-- **12-15 对抗复核遗留**（[发现](../findings/2026-12-15-adversarial-review.md)）：Important 3 项（同机反代回环判定安全边界、`X-Forwarded-For` 首段可伪造致限流分桶可轮换、`/focus` 首次加载竞态）与待复现 2 项（tap 提前结束未带 `finish` 时尾部 flush、切会话/隐藏标签页定稿收尾）尚未闭环；本轮无代码改动，待维护者决策或真机复现，见报告「二、未修 / 需决策」。
+- **v1 手工验收**：真实 DeepSeek ASR/TTS（计费）、真实麦克风/KWS、Firefox 后台收音/播放、`hotline_speak` 打断与多标签页迁移；自动化测试使用假服务，不替代真机。
+- **发布前**：完成 `just check`、`check-engines`、`check-anchors`、`check-doc-anchors`、`verify-install` 全绿；同步 CHANGELOG/README/STATE/版本号；不执行 npm 发布或推 tag，除非维护者明确要求。
+- 历史 `docs/qa/` 与 `docs/archive/` 中的 v0.x 验收记录保留作参考，但不代表 v1 状态。
 
 ## 维护者职责边界
 
-- **真机声学验收**：发布前按 [四项必过清单](../qa/must-verify-manually.md) 与 [完整真机清单](../qa/real-machine-acceptance-checklist.md) 复核麦克风收音、回声打断与实际听感；自动化测试与隔离浏览器冒烟不替代真实音频硬件体验。
+- **真机声学验收**：真实麦克风、回声打断与听感；自动化测试与隔离浏览器冒烟不替代真实音频硬件体验。
 - **仓库与发布管理**：正式版打标签发布及私有环境凭据管理由维护者执行；公开仓库文档不记录私有主机路径、进程信息或密钥内容。
-- **分支保护（2026-11-26 实测，已配置）**：`main` 的必需检查为 `test` / `install (18)` / `install (22)` / `audit` / `scan`，禁强推与删分支；`enforce_admins=false`，因此维护者仍可用 `--admin` 绕过（历史做法），如需强制约束需单独决定。
 
 ## 关键参考入口
 
 | 入口 | 说明 |
 | --- | --- |
-| [兼容契约](../compat-contract.md) | 各目标 `dsh` 版本验证矩阵、跨平台运行时支持表与未覆盖边界 |
-| [变更日志](../../CHANGELOG.md) | 各已发布版本与 `Unreleased` 的功能、修复与兼容说明 |
-| [根 CONTEXT](../../CONTEXT.md) / [文档速查](../CONTEXT.md) | 核心不变量、设置实现和模块职责索引 |
-| [依赖政策](../dependency-policy.md) | 依赖升级与 `engines` 准入承诺的判据（R1–R7） |
-| [离线门禁记录](../qa/offline-gates.md) | 本地真实模型合成与识别闭环的延迟、打断与准确率基线 |
-| [历史归档目录](../archive/README.md) | 2026 年 8–11 月阶段性实施计划与专项代码审查档案 |
+| [执行计划](../plan/2026-12-17-hotline-execution.md) | v1 批次、审查记录、验证门与测试处置 |
+| [实现设计](../plan/2026-12-17-hotline-implementation.md) | 模块职责、契约与现态符号锚点 |
+| [需求规格](../plan/2026-12-17-hotline-requirements.md) | 用户确认的目标行为 |
+| [兼容契约](../compat-contract.md) | 现行 DSH 0.3.x 支持与历史证据 |
+| [变更日志](../../CHANGELOG.md) | Unreleased v1 与已发布版本 |
+| [根 CONTEXT](../../CONTEXT.md) | v1 运行链路、不变量与设置语义 |
+| [依赖政策](../dependency-policy.md) | 依赖升级与 engines 准入判据 |

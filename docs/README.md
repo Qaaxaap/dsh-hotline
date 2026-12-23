@@ -1,18 +1,18 @@
-# Hotline fork 文档索引（基线：上游 dsh-voice-mode v0.7.55）
+# Hotline 文档索引（v1）
 
-本仓库是 Hotline fork，远端为 [Qaaxaap/dsh-hotline](https://github.com/Qaaxaap/dsh-hotline)。Hotline 的改造总计划见 [Hotline 改造计划](plan/2026-12-17-hotline-plan.md)，用户确认的需求见 [Hotline 需求规格](plan/2026-12-17-hotline-requirements.md)，fork 的基建审计与改名记录见 [Fork 基建审计](plan/2026-12-17-fork-infrastructure.md)。项目身份与路径已改为 `dsh-hotline` / `hotline`（见需求规格第 2 节）；语音功能改造尚未开始。上游历史文档保留如下，供回溯与开发参考。
+本仓库是 Hotline，远端为 [Qaaxaap/dsh-hotline](https://github.com/Qaaxaap/dsh-hotline)。v1 行为以 [需求规格](plan/2026-12-17-hotline-requirements.md) 为准，实现见 [实现设计](plan/2026-12-17-hotline-implementation.md)，批次与审查记录见 [执行计划](plan/2026-12-17-hotline-execution.md)；前期草稿与 fork 基建审计保留在 [改造草稿](plan/2026-12-17-hotline-plan.md) 与 [Fork 基建审计](plan/2026-12-17-fork-infrastructure.md)。上游历史文档（ADR、findings、archive 等）保留供回溯，其中关于流式识别、草稿发送、toggle/hold/once、文本唤醒词的描述属于 v0.x 记录，不代表 v1 现态。
 
-当前发布与任务状态见[当前恢复点](rules/STATE.md)，近期迭代见[11 月实施规划](plan/plan-2026-11.md)与[产品路线图](plan/roadmap-2026-10.md)。开发者从[贡献指南](../CONTRIBUTING.md)开始，架构与模块见[开发者上下文](../CONTEXT.md)和[架构速查](CONTEXT.md)。
+当前状态见[当前恢复点](rules/STATE.md)；开发者从[贡献指南](../CONTRIBUTING.md)开始，v1 运行链路、不变量与设置语义见[开发者上下文](../CONTEXT.md)。
 
 > 终端用户请直接阅读仓库根 [README.md](../README.md)、[plugin/dsh-hotline/README.md](../plugin/dsh-hotline/README.md) 或 [English README](../plugin/dsh-hotline/README.en.md)。
 
 ## 快速导航
 
 1. **安装与上手** → [README.md](../README.md) / [plugin/dsh-hotline/README.md](../plugin/dsh-hotline/README.md)
-2. **快捷键与设置项** → [插件中文说明](../plugin/dsh-hotline/README.md)（「操作手势与快捷键」和「设置面板与全部配置项」）
-3. **宿主与平台兼容性** → [docs/compat-contract.md](compat-contract.md)
-4. **故障排查与真机验收** → [常见问题排查](../README.md#常见问题排查) + [真机验收清单](qa/real-machine-acceptance-checklist.md)
-5. **架构与设计决策** → [CONTEXT.md](../CONTEXT.md) + [docs/adr/](adr/README.md)（15 篇 ADR）+ [docs/glossary.md](glossary.md)
+2. **用法与设置项** → [插件中文说明](../plugin/dsh-hotline/README.md)（「用法」和「设置面板与全部配置项」）
+3. **宿主与平台兼容性** → [docs/compat-contract.md](compat-contract.md)（仅支持 DSH 0.3.x；历史实证归档）
+4. **故障排查与手工验收** → [插件排障](../plugin/dsh-hotline/README.md#排障) + [执行计划](plan/2026-12-17-hotline-execution.md)
+5. **架构与设计决策** → [CONTEXT.md](../CONTEXT.md) + [实现设计](plan/2026-12-17-hotline-implementation.md) + [docs/adr/](adr/README.md)（历史 ADR）+ [docs/glossary.md](glossary.md)
 6. **本地开发与贡献** → [CONTRIBUTING.md](../CONTRIBUTING.md) + [依赖策略](dependency-policy.md)
 
 ## 文档目录
@@ -20,8 +20,8 @@
 | 目录 | 说明 |
 | --- | --- |
 | [adr/](adr/README.md) | 架构决策记录（ADR 0001–0015）：关键技术方案的背景、取舍与后果 |
-| [plan/](plan/README.md) | 现行[产品路线图](plan/roadmap-2026-10.md)与[近期实施规划](plan/plan-2026-11.md) |
-| [qa/](qa/README.md) | 测试分层体系、离线基准门禁与真机验收清单 |
+| [plan/](plan/README.md) | v1 需求、设计、执行计划与历史规划 |
+| [qa/](qa/README.md) | 历史测试分层、离线基准与验收记录（v0.x 口径，按记录时点解读） |
 | [findings/](findings/README.md) | 声学测量、运行时行为分析与真机录制结论 |
 | [competitive/](competitive/README.md) | 同类语音方案调研与长期需求备忘 |
 | [governance/](governance/2026-11-12.md) | 项目治理记录与阶段决策纪要 |
