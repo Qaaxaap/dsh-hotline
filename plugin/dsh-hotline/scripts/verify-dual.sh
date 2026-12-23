@@ -1,23 +1,20 @@
 #!/usr/bin/env bash
-# 多版本验证：支持区间两端 + 每条小版本线最新已验证版 + 当前 latest/next，去重。
-# 默认 11 版锚点、11 版 host/client typecheck、10 个核心 runtime（host + client）。
-# 固定已补验的版本快照，不在运行时把未验证的 dist-tag 自动纳入支持承诺。
+# 支持矩阵验证：仅支持并验证 DSH 0.3.x（当前实证 0.3.0-rc.2）。
+# 默认 1 版锚点、1 版 host/client typecheck、1 个核心 runtime（host + client）。
+# 历史 0.1/0.2 实证保留在 docs/compat-contract.md §1-§39 与 docs/archive/，不再纳入支持承诺或默认矩阵。
 # 用法（插件目录）：
-#   bash scripts/verify-dual.sh                    # 收敛集
-#   bash scripts/verify-dual.sh --full             # 历史全集：34 版 / 31 核心
-#   bash scripts/verify-dual.sh 0.1.5-rc.2 [...]    # 显式版本，含历史版本；重复项去重
+#   bash scripts/verify-dual.sh                    # 现行支持集
+#   bash scripts/verify-dual.sh --full             # 支持集全量（当前与现行集相同；保留参数兼容）
+#   bash scripts/verify-dual.sh 0.3.0-rc.3 [...]   # 显式版本；重复项去重
 #   bash scripts/verify-dual.sh --list [--full]    # 只列版本，供 CI / 巡检读取
 # 核心预先用 bash scripts/ensure-core.sh <版本> 准备；默认在 /tmp/dshcore。
 # HOTLINE_CORE_ROOT 可覆盖隔离核心根目录，子目录仍为 dsh-<版本中点换横线>。
-# 旧的核心路径位置参数改为版本号；单核心自定义路径用 smoke-runtime.sh <bin.js> <port>。
 # HOTLINE_SMOKE_PORT 可指定起始端口（默认 3135），各核心串行运行、端口依次递增。
-# 每版验证深度不变：历史仅做锚点/类型的 0.1.2-rc.1、0.1.5-rc.1、0.1.7-alpha.1
-# 不冒充有 runtime 结果；其它版本调用原 smoke-runtime.sh，保留全部 host/client 检查。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-DEFAULT_VERSIONS=(0.1.1-rc.2 0.1.2-rc.1 0.1.5-rc.3 0.1.6-alpha.2 0.1.7-rc.2 0.2.0-rc.2 0.2.1-rc.5 0.2.2-rc.1 0.2.2-rc.5 0.2.3-alpha.4 0.3.0-rc.3)
-FULL_VERSIONS=(0.1.1-rc.2 0.1.2-rc.1 0.1.5-rc.1 0.1.5-rc.2 0.1.5-rc.3 0.1.6-alpha.2 0.1.7-alpha.1 0.1.7-alpha.2 0.1.7-rc.1 0.1.7-rc.2 0.2.0-rc.1 0.2.0-rc.2 0.2.1-alpha.1 0.2.1-alpha.2 0.2.1-alpha.3 0.2.1-alpha.5 0.2.1-rc.2 0.2.1-rc.3 0.2.1-rc.4 0.2.1-rc.5 0.2.2-alpha.2 0.2.2-alpha.3 0.2.2-rc.1 0.2.2-rc.2 0.2.2-rc.3 0.2.2-rc.4 0.2.2-rc.5 0.2.3-alpha.2 0.2.3-alpha.3 0.2.3-alpha.4 0.3.0-alpha.1 0.3.0-rc.1 0.3.0-rc.2 0.3.0-rc.3)
+DEFAULT_VERSIONS=(0.3.0-rc.2)
+FULL_VERSIONS=(0.3.0-rc.2)
 
 full=0
 list=0
@@ -55,18 +52,9 @@ bash scripts/typecheck-dual.sh "${VERSIONS[@]}"
 cores=0
 port="${HOTLINE_SMOKE_PORT:-3135}"
 for v in "${VERSIONS[@]}"; do
-  case "$v" in
-    0.1.2-rc.1|0.1.5-rc.1|0.1.7-alpha.1)
-      echo "历史验证边界：$v 仅锚点/typecheck，runtime 未纳入本台架"
-      continue ;;
-  esac
   core="${HOTLINE_CORE_ROOT:-/tmp/dshcore}/dsh-${v//./-}/node_modules/@deepseek-ai/dsh/lib/bin.js"
   echo "======== runtime 冒烟 $v ========"
-  if [ "$v" = 0.1.1-rc.2 ]; then
-    DSH_TEST_SKIP_HMR_WATCH=1 bash scripts/smoke-runtime.sh "$core" "$port"
-  else
-    bash scripts/smoke-runtime.sh "$core" "$port"
-  fi
+  bash scripts/smoke-runtime.sh "$core" "$port"
   cores=$((cores + 1))
   port=$((port + 1))
 done

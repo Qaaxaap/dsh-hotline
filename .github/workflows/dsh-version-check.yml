@@ -1,6 +1,6 @@
 name: dsh upstream version check
 
-# 目的：`engines.dsh` 与「兼容 dsh 0.1.1-rc.2 → 0.1.5-rc.2（+ 0.1.6-alpha.2 预览）」这类
+# 目的：`engines.dsh` 与「受支持 DSH 0.3.x」这类
 # 兼容声明会随上游发版**悄悄过期**。本 workflow 定期比对上游 dist-tags 与「已覆盖版本矩阵」，
 # 出现未覆盖版本时**开 issue 并让 job 失败**，把漂移变成可见信号。
 #
@@ -27,7 +27,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24.22.3
 
       - name: Compare upstream dist-tags with the covered matrix
         env:
@@ -57,9 +57,9 @@ jobs:
           UNCOVERED=""
           while read -r tag v; do
             [ -z "$v" ] && continue
-            # alpha 等历史通道只要求已有实证；latest/next 必须仍在现行验证集。
-            CHECKED="$COVERED"
-            case "$tag" in latest|next) CHECKED="$CURRENT" ;; esac
+            # v1 只支持 DSH 0.3.x：只要求 latest/next 在现行支持集内；
+            # alpha/beta 等历史或实验通道不构成支持承诺，不阻断。
+            case "$tag" in latest|next) CHECKED="$CURRENT" ;; *) continue ;; esac
             if ! printf '%s\n' $CHECKED | grep -qx "$v"; then
               UNCOVERED="$UNCOVERED $v"
             fi
@@ -91,13 +91,13 @@ jobs:
               echo "### 兼容四步流程"
               echo
               echo "1. 取该版本的核心包（解出 \`bin.js\` 与 \`node_modules/@deepseek-ai/*\`）"
-              echo "2. \`node scripts/check-anchors.mjs <新版本>\` —— 9 个 \`dsh.client.inject\` 锚点是否仍在交集"
+              echo "2. \`node scripts/check-anchors.mjs <新版本>\` —— 8 个 \`dsh.client.inject\` 锚点是否仍在交集"
               echo "3. \`bash scripts/typecheck-dual.sh <新版本>\` —— cordis 映射需覆盖该版本线（未知线现会显式报错，不再静默回退）"
               echo "4. \`bash scripts/smoke-runtime.sh\` —— boot + host 三端点 + client mic/console"
               echo
-              echo "补验后：按“区间两端 + 每条线最新已验证版 + latest/next”更新 \`verify-dual.sh\` 的现行集，历史实证和 cordis 映射保留，并同步 \`engines.dsh\` / README 兼容声明 / \`docs/compat-contract.md\`。"
+              echo "补验后：把新版本加入 \`verify-dual.sh\` 现行集，历史实证和 cordis 映射保留，并同步 \`engines.dsh\` / README 兼容声明 / \`docs/compat-contract.md\`。"
               echo
-              echo "同一线被替换的旧版本转档案；纯补验不发版。"
+              echo "新版本线需补验后才扩大支持承诺；纯补验不发版。"
               echo
               echo "_本 issue 由 scheduled workflow \`dsh upstream version check\` 自动创建。_"
             } > /tmp/issue-body.md

@@ -3,8 +3,7 @@
  * engines 声明 × 验证矩阵一致性守卫（2026-11-23，起因：0.2.3-alpha.2 破坏性变更未被声明约束捕捉）。
  *
  * 背景：`engines.dsh` 是对外的**版本准入承诺**，但仓库此前没有任何机械校验保证「承诺区间 ⊆ 已实证范围」。
- * 2026-11-23 上游发布 0.2.3-alpha.2（新版本线）时，声明区间 `<0.3.0-0` 早已覆盖该线，而矩阵里
- * 没有任何 0.2.3 版本——直到人工巡检才发现，且该线实际会让语音回合崩溃。本脚本把这件事变成红灯。
+ * v1 只支持 DSH 0.3.x；历史 0.1/0.2 实证归档保留，不再进入声明区间与矩阵。
  *
  * 判据（全部离线可跑，除 R7 需 registry）：
  *  R1 根 manifest 与插件 manifest 的 engines.dsh 必须一致（两份手改会漂移）。
@@ -37,12 +36,7 @@ const repoRoot = join(pluginRoot, '..', '..')
  * 正常情况下应为空：上游每条新线都应在被 engines 覆盖前完成实证，否则就把上界收下来。
  * 仅在「明确决定暂不支持但受区间形状所限」时登记，并写清理由与到期条件。
  */
-export const DECLARED_UNVERIFIED_LINES = [
-  // 0.1.3 线只发布过 0.1.3-alpha.2，从未成为上游 latest/next；实测其 9 个注入锚点齐全、
-  // 宿主 peer 为 cordis ^4.0.2，技术上可补验，但该线无实际用户面，故登记为「已知未验证」而非占用矩阵位。
-  // 若维护者要求补验：check-anchors 9/9 已通过 → typecheck-dual 需加 0.1.3-* → 4.0.2 映射 → ensure-core + smoke。
-  '0.1.3',
-]
+export const DECLARED_UNVERIFIED_LINES = []
 
 /** 解析 `>=1.2.3 <2.0.0-0` 形式；返回 { lo, hi }（hi 为开区间上界）。 */
 export function parseEnginesRange(range) {

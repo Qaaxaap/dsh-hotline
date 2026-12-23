@@ -2,7 +2,7 @@
 /**
  * 锚点健康检查（防回归 I-2）。
  * 读取 package.json 的 dsh.client.inject 锚点，逐一校验这些锚点包在「目标 dsh 版本线」
- * 上是否存在（默认值见 DEFAULT_TARGETS，与 verify-dual.sh 的现行矩阵保持一致）。
+ * 上是否存在（默认值见 DEFAULT_TARGETS，与 verify-dual.sh 的现行矩阵保持一致；v1 只支持 DSH 0.3.x）。
  *
  * 目的：dsh 每次 minor 升级都可能删/改客户端锚点包（0.1.1→0.1.2 已删 dsh-client-runtime、
  * 降级 dsh-client-ui-slots；0.2.3 线起 dsh-client-ui-settings-plugins 停发）。升级 dsh 前先跑本脚本，
@@ -32,17 +32,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const pkg = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'))
 const anchors = pkg?.dsh?.client?.inject ?? []
 const DEFAULT_TARGETS = [
-  '0.1.1-rc.2',
-  '0.1.2-rc.1',
-  '0.1.5-rc.3',
-  '0.1.6-alpha.2',
-  '0.1.7-rc.2',
-  '0.2.0-rc.2',
-  '0.2.1-rc.5',
-  '0.2.2-rc.1',
-  '0.2.2-rc.5',
-  '0.2.3-alpha.4',
-  '0.3.0-rc.3',
+  '0.3.0-rc.2',
 ]
 const targets = process.argv.slice(2).length ? process.argv.slice(2) : DEFAULT_TARGETS
 
@@ -51,9 +41,7 @@ const targets = process.argv.slice(2).length ? process.argv.slice(2) : DEFAULT_T
  * 条目保留 inject 是为了旧宿主（≤0.1.5 的 settings.plugin.item 由该包声明）；新宿主缺包时
  * 客户端按 system.ts 的 graphRows 静默跳过，实测不报错（见 compat-contract §32）。
  */
-const KNOWN_ABSENT = [
-  { anchor: '@deepseek-ai/dsh-client-ui-settings-plugins', from: '0.2.3-alpha.0', note: '0.2.3 线起停发；设置卡槽位改由 dsh-client-ui-plugin-manager 声明' },
-]
+const KNOWN_ABSENT = []
 
 /** 粗粒度版本比较：只比较数字段与预发布后缀的存在性，够用于「某线之后」判定。 */
 function verKey(v) {
