@@ -5,12 +5,24 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 export declare const name = 'hotline'
 export declare const inject: string[]
 
-export type TtsEngineKind = 'edge' | 'vits' | 'kokoro' | 'openai' | 'mimo'
+export type TtsEngineKind = 'vits' | 'kokoro' | 'edge' | 'openai' | 'mimo' | 'deepseek'
 export type KokoroModel = 'int8' | 'fp32'
+export type AsrBackend = 'deepseek' | 'local'
+export type InterruptMode = 'open' | 'hold' | 'off'
+export type RunningMessageMode = 'steer' | 'queue' | 'cancel'
+export type WakeNameType = 'exclusive' | 'group'
 
 export interface AsrReplacement {
   from: string[]
   to: string
+}
+
+export interface WakeNameEntry {
+  name: string
+  type: WakeNameType
+  sessions: string[]
+  typeSource: 'user' | 'agent'
+  bindingSource: 'user' | 'agent'
 }
 
 export interface OpenAiTtsConfig {
@@ -47,23 +59,16 @@ export interface VoiceSettingsValue {
   kokoroModel: KokoroModel
   voice: string
   rate: number
-  interruptLevel: 0 | 1 | 2
   silenceMs: number
-  idleTimeoutMinutes: number
   modelHost: string
-  autoSend: boolean
-  autoResume: boolean
-  mode: 'toggle' | 'hold' | 'once'
   readAloud: 'voice' | 'always' | 'off'
   showCaptions: boolean
   showStatusBar: boolean
-  bargeInMode: 'auto' | 'manual' | 'detect'
   echoGateDb: number
   shortcut: string
   composerShortcut: string
   spokenFormat: boolean
   senseVoice: boolean
-  wakeWord: string
   toolBeep: boolean
   senseITN: boolean
   captionFontSize: 0 | 1 | 2 | 3
@@ -79,6 +84,15 @@ export interface VoiceSettingsValue {
   openaiApiKeys: Record<string, string>
   mimoApiKey: string
   yieldMs: number
+  asrBackend: AsrBackend
+  allowLocalFallback: boolean
+  backgroundListening: boolean
+  followUpWindowMs: number
+  previewMs: number
+  interruptMode: InterruptMode
+  runningMessageMode: RunningMessageMode
+  wakeNames: WakeNameEntry[]
+  defaultTargetSession: string
 }
 
 export declare function createVoiceSettingsSchema(defs?: Partial<VoiceSettingsValue>): z<VoiceSettingsValue>
@@ -97,22 +111,15 @@ export interface Config {
   allowCustomModelHost: boolean
   voice: string
   rate: number
-  interruptLevel: 0 | 1 | 2
   silenceMs: number
-  idleTimeoutMinutes: number
-  autoSend: boolean
-  autoResume: boolean
-  mode: 'toggle' | 'hold' | 'once'
   readAloud: 'voice' | 'always' | 'off'
   showCaptions: boolean
   showStatusBar: boolean
-  bargeInMode: 'auto' | 'manual' | 'detect'
   echoGateDb: number
   shortcut: string
   composerShortcut: string
   spokenFormat: boolean
   senseVoice: boolean
-  wakeWord: string
   toolBeep: boolean
   senseITN: boolean
   captionFontSize: 0 | 1 | 2 | 3
@@ -121,6 +128,15 @@ export interface Config {
   bargeInSalvage: boolean
   llmCorrect: boolean
   yieldMs: number
+  asrBackend: AsrBackend
+  allowLocalFallback: boolean
+  backgroundListening: boolean
+  followUpWindowMs: number
+  previewMs: number
+  interruptMode: InterruptMode
+  runningMessageMode: RunningMessageMode
+  wakeNames: WakeNameEntry[]
+  defaultTargetSession: string
 }
 
 export declare const Config: z<Config>
