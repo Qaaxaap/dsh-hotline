@@ -1,4 +1,4 @@
-globalThis.__HOTLINE_BUILD_TAG__ = "eeb46d3";
+globalThis.__HOTLINE_BUILD_TAG__ = "4bcc6d1";
 
 // src/settings-schema.ts
 import { homedir } from "node:os";
