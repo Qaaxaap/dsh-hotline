@@ -1785,8 +1785,9 @@ const ENGINE_NAME: Record<TtsEngineKind, () => string> = {
   deepseek: () => tr('engineDeepSeek'),
 }
 
-/** 引擎徽标：edge=官方免费云通道 / 第三方托管 / 本地。 */
+/** 朗读路径徽标：DeepSeek 云端默认 / Edge 云端 / 第三方云端 / 本地。 */
 function engineBadge(engine: TtsEngineKind): string {
+  if (engine === 'deepseek') return tr('engineBadgeDeepSeek')
   if (engine === 'edge') return tr('engineBadgeCloud')
   if (isThirdPartyEngine(engine)) return tr('engineBadgeRemote')
   return tr('engineBadgeLocal')
@@ -1858,7 +1859,7 @@ function EngineStatusInline({ onSwitchLocal }: { onSwitchLocal?: () => void }): 
   return (
     <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, padding: '2px 0 10px' }}>
       <span style={{ fontSize: 12, color: t.term }}>{engineName}</span>
-      {/* P1-UX 数据流向标签：识别本地恒真(zipformer2+SenseVoice);只有 TTS 区分云/本 */}
+      {/* 朗读路径标签：DeepSeek 云端默认；Edge/第三方云与本地 TTS 分别标示 */}
       <span
         title={tr('dataFlowHint')}
         style={{

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Voice Mode",
-    "description": "Full-duplex voice mode for DeepSeek Harness: local streaming speech-to-text, push-to-talk, sentence read-aloud TTS (Edge, OpenAI, MiMo, offline VITS/Kokoro), live captions, and voice barge-in.",
+    "description": "Hotline voice mode for DeepSeek Harness: DeepSeek cloud speech recognition and synthesis, local Chinese KWS wake words, wake-word routing and push-to-talk, preview/Esc, global read-aloud with captions, and background listening.",
     "detail": "README.en.md"
   }
 }

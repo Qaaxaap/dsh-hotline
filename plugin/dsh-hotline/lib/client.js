@@ -1,4 +1,4 @@
-globalThis.__HOTLINE_BUILD_TAG__ = "fec0dd5";
+globalThis.__HOTLINE_BUILD_TAG__ = "4786c7c";
 window.__ModuleLoader__.load({ id: "dsh-hotline", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -471,9 +471,10 @@ var zh = {
   voiceKokoroGeneric: "\u97F3\u8272",
   hostOfficial: "\u5B98\u65B9\u6E90",
   hostMirror: "\u56FD\u5185\u955C\u50CF",
-  engineBadgeCloud: "\u8BC6\u522B\u672C\u5730 \xB7 \u6717\u8BFB\u4E91\u7AEF",
-  engineBadgeRemote: "\u8BC6\u522B\u672C\u5730 \xB7 \u6717\u8BFB\u8D70\u914D\u7F6E\u7684\u670D\u52A1",
-  engineBadgeLocal: "\u8BC6\u522B\u672C\u5730 \xB7 \u6717\u8BFB\u672C\u5730",
+  engineBadgeDeepSeek: "DeepSeek \u4E91\u7AEF\u6717\u8BFB",
+  engineBadgeCloud: "Edge \u4E91\u7AEF\u6717\u8BFB",
+  engineBadgeRemote: "\u7B2C\u4E09\u65B9\u4E91\u7AEF\u6717\u8BFB",
+  engineBadgeLocal: "\u672C\u5730\u6717\u8BFB",
   errRateLimited: "\u8BF7\u6C42\u8FC7\u4E8E\u9891\u7E41\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5",
   errUnknownSession: "\u8BED\u97F3\u4F1A\u8BDD\u5DF2\u5931\u6548\uFF0C\u8BF7\u91CD\u65B0\u5F00\u542F\u8BED\u97F3\u6A21\u5F0F",
   errForbidden: "\u8BF7\u6C42\u88AB\u62D2\u7EDD\uFF08\u4EC5\u9650\u672C\u673A\u8BBF\u95EE\uFF0C\u6216\u6765\u6E90\u4E0D\u7B26\uFF09",
@@ -1065,9 +1066,10 @@ var en = {
   voiceKokoroGeneric: "Voice",
   hostOfficial: "Official",
   hostMirror: "Mirror (CN)",
-  engineBadgeCloud: "ASR local \xB7 TTS cloud",
-  engineBadgeRemote: "ASR local \xB7 TTS on your configured server",
-  engineBadgeLocal: "ASR local \xB7 TTS local",
+  engineBadgeDeepSeek: "DeepSeek cloud TTS",
+  engineBadgeCloud: "Edge cloud TTS",
+  engineBadgeRemote: "Third-party cloud TTS",
+  engineBadgeLocal: "Local TTS",
   errRateLimited: "Too many requests \u2014 try again shortly",
   errUnknownSession: "Voice session expired \u2014 re-enter voice mode",
   errForbidden: "Request denied (local access only, or origin mismatch)",
@@ -5123,6 +5125,7 @@ var ENGINE_NAME = {
   deepseek: () => t("engineDeepSeek")
 };
 function engineBadge(engine) {
+  if (engine === "deepseek") return t("engineBadgeDeepSeek");
   if (engine === "edge") return t("engineBadgeCloud");
   if (isThirdPartyEngine(engine)) return t("engineBadgeRemote");
   return t("engineBadgeLocal");

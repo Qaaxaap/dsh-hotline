@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "语音模式",
-    "description": "DeepSeek Harness 全双工语音对话插件：本地流式识别输入、按住说话、回复按句朗读（Edge / OpenAI / MiMo / 离线 VITS 与 Kokoro）、实时字幕与发声打断。",
+    "description": "DeepSeek Harness 的 Hotline 语音模式：DeepSeek 云端识别与朗读、本地中文 KWS 唤醒词、唤醒词路由与按住说话、预览/Esc、全局朗读与字幕、后台监听。",
     "detail": "README.md"
   }
 }

@@ -1,7 +1,7 @@
 {
   "name": "dsh-hotline",
   "version": "0.7.55",
-  "description": "DSH 语音插件：本地流式语音识别输入、按住说话、回复朗读、实时字幕与发声打断（含 VITS/Kokoro/Edge/OpenAI/MiMo）。",
+  "description": "DSH 语音插件 Hotline：DeepSeek 云端识别与朗读、本地 KWS 中文唤醒词、按住说话与唤醒词路由、预览/Esc、全局朗读、实时字幕与后台监听。",
   "author": {
     "name": "Qaaxaap",
     "url": "https://github.com/Qaaxaap"

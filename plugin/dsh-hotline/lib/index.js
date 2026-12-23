@@ -1,4 +1,4 @@
-globalThis.__HOTLINE_BUILD_TAG__ = "fec0dd5";
+globalThis.__HOTLINE_BUILD_TAG__ = "4786c7c";
 
 // src/settings-schema.ts
 import { homedir } from "node:os";
@@ -1900,9 +1900,10 @@ var en = {
   voiceKokoroGeneric: "Voice",
   hostOfficial: "Official",
   hostMirror: "Mirror (CN)",
-  engineBadgeCloud: "ASR local \xB7 TTS cloud",
-  engineBadgeRemote: "ASR local \xB7 TTS on your configured server",
-  engineBadgeLocal: "ASR local \xB7 TTS local",
+  engineBadgeDeepSeek: "DeepSeek cloud TTS",
+  engineBadgeCloud: "Edge cloud TTS",
+  engineBadgeRemote: "Third-party cloud TTS",
+  engineBadgeLocal: "Local TTS",
   errRateLimited: "Too many requests \u2014 try again shortly",
   errUnknownSession: "Voice session expired \u2014 re-enter voice mode",
   errForbidden: "Request denied (local access only, or origin mismatch)",
