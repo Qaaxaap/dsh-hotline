@@ -1,5 +1,5 @@
 // 验证真实编排脚本的选版、逐版深度及失败传播；子检查用记录调用的桩，避免下载宿主。
-// v1 只支持 DSH 0.3.x：现行/全量矩阵都只有 0.3.0-rc.2；历史 0.1/0.2 证据归档在文档，不再运行。
+// v1 只支持 DSH 0.3.x：现行/全量矩阵为 0.3.0-rc.2 与 0.3.0-rc.4；历史 0.1/0.2 证据归档在文档，不再运行。
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -31,11 +31,11 @@ if [ "\${FAIL_STAGE:-}" = '${stage}' ]; then exit 7; fi
   }
   const current = run(['--list']).output.split('\n')
   const full = run(['--list', '--full']).output.split('\n')
-  assert.deepEqual(current, ['0.3.0-rc.2'])
-  assert.deepEqual(full, ['0.3.0-rc.2'])
+  assert.deepEqual(current, ['0.3.0-rc.2', '0.3.0-rc.4'])
+  assert.deepEqual(full, ['0.3.0-rc.2', '0.3.0-rc.4'])
   const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8')
   assert.deepEqual(ci.match(/run: bash scripts\/typecheck-dual\.sh (.+)/)[1].split(' '), current)
-  assert.equal(ci.match(/name: Typecheck matrix \((.+)\)/)[1], current.join(' / '))
+  assert.equal(ci.match(/name: Typecheck matrix \((.+)\)/)[1], current.join(', '))
   assert.match(ci, /node-version: 24\.22\.3/)
   const anchorsSrc = readFileSync(new URL('../scripts/check-anchors.mjs', import.meta.url), 'utf8')
   const defaultTargetsMatch = anchorsSrc.match(/const DEFAULT_TARGETS = \[([\s\S]*?)\]/)
@@ -43,10 +43,11 @@ if [ "\${FAIL_STAGE:-}" = '${stage}' ]; then exit 7; fi
   const defaultTargets = [...defaultTargetsMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1])
   assert.deepEqual(defaultTargets, current, 'check-anchors.mjs 默认检查集必须与现行矩阵一致')
   const defaults = run()
-  assert.equal(defaults.calls[0], 'anchors 0.3.0-rc.2')
-  assert.equal(defaults.calls[1], 'types 0.3.0-rc.2 hmr=0')
-  assert.equal(defaults.calls.filter((c) => c.startsWith('runtime ')).length, 1)
+  assert.equal(defaults.calls[0], 'anchors 0.3.0-rc.2 0.3.0-rc.4')
+  assert.equal(defaults.calls[1], 'types 0.3.0-rc.2 0.3.0-rc.4 hmr=0')
+  assert.equal(defaults.calls.filter((c) => c.startsWith('runtime ')).length, 2)
   assert.match(defaults.calls[2], /dsh-0-3-0-rc-2.*3135 hmr=0$/)
+  assert.match(defaults.calls[3], /dsh-0-3-0-rc-4.*3136 hmr=0$/)
   // 显式版本去重与自定义核心根目录仍生效
   const historical = run(['0.3.0-rc.3', '0.3.0-rc.3'], { HOTLINE_CORE_ROOT: '/tmp/custom cores', HOTLINE_SMOKE_PORT: '4200' })
   assert.equal(historical.calls.length, 3, '显式版本去重，保留三层检查')
@@ -67,8 +68,9 @@ if [ "\${FAIL_STAGE:-}" = '${stage}' ]; then exit 7; fi
   mkdirSync(join(fixture, 'bin'))
   writeFileSync(join(fixture, 'bin/npm'), `#!/usr/bin/env bash\nprintf '%s\\n' "$MATRIX_TAGS"\n`, { mode: 0o755 })
   for (const [tags, status] of [
-    [{ alpha: '0.3.0-alpha.1', beta: '0.2.3-alpha.4', latest: '0.3.0-rc.2', next: '0.3.0-rc.2' }, 0],
-    [{ latest: '0.3.0-rc.3', next: '0.3.0-rc.2' }, 1],
+    [{ alpha: '0.3.0-alpha.1', beta: '0.2.3-alpha.4', latest: '0.3.0-rc.4', next: '0.3.0-rc.4' }, 0],
+    [{ latest: '0.3.0-rc.4', next: '0.3.0-rc.2' }, 0],
+    [{ latest: '0.3.0-rc.5', next: '0.3.0-rc.4' }, 1],
     [{ latest: '0.3.0-rc.2', next: '0.2.3-alpha.4' }, 1],
   ]) {
     const result = spawnSync('bash', ['-c', readOnly], {

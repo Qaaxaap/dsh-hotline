@@ -77,7 +77,7 @@ just check
 
 ## 兼容、发布与归属
 
-- 当前 v1 只支持 DSH 0.3.x：`engines.dsh >=0.3.0-rc.2 <0.4.0-0`，Node `^24.22.3 || >=26.13.1`；支持矩阵 1/1/1（2026-12-23 起）。0.1/0.2 历史证据保留在 `docs/compat-contract.md` 与 `docs/archive/`，不要删减兼容证据来让检查变绿。
+- 当前 v1 只支持 DSH 0.3.x：`engines.dsh >=0.3.0-rc.2 <0.4.0-0`，Node `^24.22.3 || >=26.13.1`；支持矩阵 2/2/2（`0.3.0-rc.2`、`0.3.0-rc.4`，2026-12-23 起；rc.4 已完成真实 DSH profile 端到端验收）。0.1/0.2 历史证据保留在 `docs/compat-contract.md` 与 `docs/archive/`，不要删减兼容证据来让检查变绿。
 - [.github/workflows/release.yml](.github/workflows/release.yml) 的发布目标、工作目录与 Release 标题已改为 `dsh-hotline`。npm 发布尚未处理；在发布目标、包名和仓库守卫确认前，不推送 `v*` tag，也不手动触发 release。不要复用上游的 npm 令牌或 Trusted Publisher。
 - 正式发布前按 CONTRIBUTING 的流程校验构建标签、版本、CHANGELOG、发布声明和安装形态。
 - `LICENSE` 保留上游 MIT 原文，不改写。上游和本 fork 的版权、派生关系与第三方许可记录在 [NOTICE](NOTICE)、[ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md) 和 [THIRD_PARTY_NOTICES.md](plugin/dsh-hotline/THIRD_PARTY_NOTICES.md)。不要删除上游归属。

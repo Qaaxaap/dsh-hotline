@@ -13,7 +13,7 @@
   - 默认：`ttsEngine=deepseek`、`readAloud=off`、`asrBackend=deepseek`、`allowLocalFallback=false`、`backgroundListening=false`、`followUpWindowMs=10000`、`previewMs=2000`、`interruptMode=open`、`runningMessageMode=steer`。
   - 保留：现有 TTS 引擎与模型、音色/语速、OpenAI/MiMo、字幕/状态条、纠错词、LLM 纠错、口语化提示、工具提示音、`echoGateDb`、`yieldMs`、`backchannelYield`、`bargeInSalvage`、快捷键、局域网、模型源/缓存、自动朗读、本地 ASR 的 `senseVoice`/`senseITN`（只服务本地后端，`senseVoice` 默认关）。
 - 唤醒词模型从 ModelScope 作者仓库 `pkufool/icefall-kws-zipformer-zh-en-3M-2025-12-20` 固定 revision `541d04e28be57efc6fdf46a341da09e043a37b52` 逐文件下载，沿用现有 SHA-256 校验、断点续传、超时和下载状态；下载白名单增加 `modelscope.cn`。
-- 兼容声明收窄到 DSH `>=0.3.0-rc.2 <0.4.0-0`；历史 0.1/0.2 证据保留归档，不再作为受支持矩阵。
+- 兼容声明收窄到 DSH `>=0.3.0-rc.2 <0.4.0-0`；已验证 `0.3.0-rc.2` 与 `0.3.0-rc.4`（后者完成独立 profile 真实端到端验收）；历史 0.1/0.2 证据保留归档，不再作为受支持矩阵。
 
 ## 2. 总体结构
 

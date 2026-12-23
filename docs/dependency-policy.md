@@ -49,7 +49,7 @@
 
 ## engines 准入承诺 × 验证矩阵（机械门禁）
 
-v1 只支持 DSH **0.3.x**：`engines.dsh = >=0.3.0-rc.2 <0.4.0-0`，Node `^24.22.3 || >=26.13.1`。当前支持矩阵 1/1/1（仅 `0.3.0-rc.2`）；历史 0.1/0.2 的验证证据保留在 `docs/compat-contract.md` 与归档中，不再纳入声明区间。宿主准入字段 `engines.dsh`（插件与根 manifest 各一份，内容必须一致）是**对外的版本准入承诺**：它决定哪些宿主会加载本插件。它与验证矩阵之间必须自洽，由 `scripts/check-engines-matrix.mjs`（`npm run check:engines`，已接入 CI 与发版门禁）强制：
+v1 只支持 DSH **0.3.x**：`engines.dsh = >=0.3.0-rc.2 <0.4.0-0`，Node `^24.22.3 || >=26.13.1`。当前支持矩阵 2/2/2（`0.3.0-rc.2`、`0.3.0-rc.4`）；历史 0.1/0.2 的验证证据保留在 `docs/compat-contract.md` 与归档中，不再纳入声明区间。宿主准入字段 `engines.dsh`（插件与根 manifest 各一份，内容必须一致）是**对外的版本准入承诺**：它决定哪些宿主会加载本插件。它与验证矩阵之间必须自洽，由 `scripts/check-engines-matrix.mjs`（`npm run check:engines`，已接入 CI 与发版门禁）强制：
 
 - **R1** 根 manifest 与插件 manifest 的 `engines.dsh` 必须逐字相同；
 - **R2** 区间必须可解析为 `>=LO <HI`；
@@ -59,6 +59,6 @@ v1 只支持 DSH **0.3.x**：`engines.dsh = >=0.3.0-rc.2 <0.4.0-0`，Node `^24.2
 - **R6** 现行集必须是历史全集的子集；
 - **R7**（需 registry）声明区间内**已发布**的每个版本，其小版本线必须在历史全集中出现过，或在脚本的 `DECLARED_UNVERIFIED_LINES` 里登记理由。
 
-v1 收窄后矩阵只包含 `0.3.0-rc.2`；上游若把 `latest`/`next` 指向尚未实证的版本，由每日巡检 workflow 提示补验或收窄。历史 0.2.3 事故记录保留在兼容契约 §31bis/§32。
+v1 收窄后矩阵包含 `0.3.0-rc.2` 与 `0.3.0-rc.4`；上游若把 `latest`/`next` 指向尚未实证的版本（如新的 rc.5+），由每日巡检 workflow 提示补验或收窄。历史 0.2.3 事故记录保留在兼容契约 §31bis/§32。
 
 **处置口径**：R7 报出未覆盖线时，二选一——补验并入矩阵（推荐），或在 `DECLARED_UNVERIFIED_LINES` 登记并写清理由/补验路径。v1 的登记表为空。

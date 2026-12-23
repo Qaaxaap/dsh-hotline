@@ -14,7 +14,7 @@
 
 ## 环境要求
 
-- DSH `0.3.0-rc.2` 至 `0.3.x`（`engines.dsh: >=0.3.0-rc.2 <0.4.0-0`）；不再支持 0.1/0.2。
+- DSH `0.3.0-rc.2` 与 `0.3.0-rc.4` 已验证（`engines.dsh: >=0.3.0-rc.2 <0.4.0-0`，支持 0.3.x）；不再支持 0.1/0.2。
 - Node.js `^24.22.3` 或 `>=26.13.1`。
 - Web profile 启用官方 `voice-input` 与 `read-aloud` 两个 bundle，并已登录 DeepSeek 账号或配置 API key。
 - 能使用 `getUserMedia`、Web Audio 与 `AudioWorklet` 的浏览器（Chrome / Edge / Firefox / Safari 16+）或官方桌面端。页面保持打开；后台可收音与播放，但部分浏览器会限制后台 `AudioContext` 或麦克风权限，需按浏览器设置允许。

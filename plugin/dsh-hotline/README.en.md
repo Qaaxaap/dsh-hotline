@@ -14,7 +14,7 @@ A voice hotline for **DeepSeek Harness (DSH)** 0.3.x: keep a DSH page open (it m
 
 ## Requirements
 
-- DSH `0.3.0-rc.2` through `0.3.x` (`engines.dsh: >=0.3.0-rc.2 <0.4.0-0`); DSH 0.1/0.2 are no longer supported.
+- DSH `0.3.0-rc.2` and `0.3.0-rc.4` verified (`engines.dsh: >=0.3.0-rc.2 <0.4.0-0`, supporting 0.3.x); DSH 0.1/0.2 are no longer supported.
 - Node.js `^24.22.3` or `>=26.13.1`.
 - The Web profile must enable the official `voice-input` and `read-aloud` bundles and have a DeepSeek sign-in or API key.
 - A browser with `getUserMedia`, Web Audio, and `AudioWorklet` (Chrome / Edge / Firefox / Safari 16+) or the official desktop app. Keep the page open; background capture and playback work, but some browsers restrict background `AudioContext` or mic permission, so allow them in browser settings.

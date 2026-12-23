@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 支持矩阵验证：仅支持并验证 DSH 0.3.x（当前实证 0.3.0-rc.2）。
-# 默认 1 版锚点、1 版 host/client typecheck、1 个核心 runtime（host + client）。
+# 支持矩阵验证：仅支持并验证 DSH 0.3.x（当前实证 0.3.0-rc.2、0.3.0-rc.4）。
+# 默认 2 版锚点、2 版 host/client typecheck、2 个核心 runtime（host + client）。
 # 历史 0.1/0.2 实证保留在 docs/compat-contract.md §1-§39 与 docs/archive/，不再纳入支持承诺或默认矩阵。
 # 用法（插件目录）：
 #   bash scripts/verify-dual.sh                    # 现行支持集
@@ -13,8 +13,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-DEFAULT_VERSIONS=(0.3.0-rc.2)
-FULL_VERSIONS=(0.3.0-rc.2)
+DEFAULT_VERSIONS=(0.3.0-rc.2 0.3.0-rc.4)
+FULL_VERSIONS=(0.3.0-rc.2 0.3.0-rc.4)
 
 full=0
 list=0
