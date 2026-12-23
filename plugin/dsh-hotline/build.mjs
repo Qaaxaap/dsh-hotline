@@ -157,6 +157,7 @@ await buildAtomically({
     '@deepseek-ai/dsh-host-webserver',
     '@deepseek-ai/dsh-llm',
     '@deepseek-ai/dsh-settings',
+    'pinyin-pro',
     'sherpa-onnx',
     'sherpa-onnx-node',
     'node:*',
@@ -178,6 +179,17 @@ await buildAtomically({
     'sherpa-onnx',
     'node:*',
   ],
+  logLevel: 'info',
+})
+
+// --- KWS 唤醒词 worker：独立 ESM，主线程 new Worker 加载；原生 sherpa-onnx-node 保持外部 ---
+await buildAtomically({
+  entryPoints: ['src/kws-worker.ts'],
+  outfile: join(outdir, 'kws-worker.mjs'),
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  external: ['sherpa-onnx-node', 'node:*'],
   logLevel: 'info',
 })
 
@@ -236,12 +248,24 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 export declare const name = 'hotline'
 export declare const inject: string[]
 
-export type TtsEngineKind = 'edge' | 'vits' | 'kokoro' | 'openai' | 'mimo'
+export type TtsEngineKind = 'vits' | 'kokoro' | 'edge' | 'openai' | 'mimo' | 'deepseek'
 export type KokoroModel = 'int8' | 'fp32'
+export type AsrBackend = 'deepseek' | 'local'
+export type InterruptMode = 'open' | 'hold' | 'off'
+export type RunningMessageMode = 'steer' | 'queue' | 'cancel'
+export type WakeNameType = 'exclusive' | 'group'
 
 export interface AsrReplacement {
   from: string[]
   to: string
+}
+
+export interface WakeNameEntry {
+  name: string
+  type: WakeNameType
+  sessions: string[]
+  typeSource: 'user' | 'agent'
+  bindingSource: 'user' | 'agent'
 }
 
 export interface OpenAiTtsConfig {
@@ -278,23 +302,16 @@ export interface VoiceSettingsValue {
   kokoroModel: KokoroModel
   voice: string
   rate: number
-  interruptLevel: 0 | 1 | 2
   silenceMs: number
-  idleTimeoutMinutes: number
   modelHost: string
-  autoSend: boolean
-  autoResume: boolean
-  mode: 'toggle' | 'hold' | 'once'
   readAloud: 'voice' | 'always' | 'off'
   showCaptions: boolean
   showStatusBar: boolean
-  bargeInMode: 'auto' | 'manual' | 'detect'
   echoGateDb: number
   shortcut: string
   composerShortcut: string
   spokenFormat: boolean
   senseVoice: boolean
-  wakeWord: string
   toolBeep: boolean
   senseITN: boolean
   captionFontSize: 0 | 1 | 2 | 3
@@ -310,6 +327,15 @@ export interface VoiceSettingsValue {
   openaiApiKeys: Record<string, string>
   mimoApiKey: string
   yieldMs: number
+  asrBackend: AsrBackend
+  allowLocalFallback: boolean
+  backgroundListening: boolean
+  followUpWindowMs: number
+  previewMs: number
+  interruptMode: InterruptMode
+  runningMessageMode: RunningMessageMode
+  wakeNames: WakeNameEntry[]
+  defaultTargetSession: string
 }
 
 export declare function createVoiceSettingsSchema(defs?: Partial<VoiceSettingsValue>): z<VoiceSettingsValue>
@@ -328,22 +354,15 @@ export interface Config {
   allowCustomModelHost: boolean
   voice: string
   rate: number
-  interruptLevel: 0 | 1 | 2
   silenceMs: number
-  idleTimeoutMinutes: number
-  autoSend: boolean
-  autoResume: boolean
-  mode: 'toggle' | 'hold' | 'once'
   readAloud: 'voice' | 'always' | 'off'
   showCaptions: boolean
   showStatusBar: boolean
-  bargeInMode: 'auto' | 'manual' | 'detect'
   echoGateDb: number
   shortcut: string
   composerShortcut: string
   spokenFormat: boolean
   senseVoice: boolean
-  wakeWord: string
   toolBeep: boolean
   senseITN: boolean
   captionFontSize: 0 | 1 | 2 | 3
@@ -352,6 +371,15 @@ export interface Config {
   bargeInSalvage: boolean
   llmCorrect: boolean
   yieldMs: number
+  asrBackend: AsrBackend
+  allowLocalFallback: boolean
+  backgroundListening: boolean
+  followUpWindowMs: number
+  previewMs: number
+  interruptMode: InterruptMode
+  runningMessageMode: RunningMessageMode
+  wakeNames: WakeNameEntry[]
+  defaultTargetSession: string
 }
 
 export declare const Config: z<Config>
@@ -366,6 +394,7 @@ export declare function collectBody(
   onBody: (body: string) => void | Promise<void>,
 ): void
 `
+
 {
   const dtsOut = join(outdir, 'index.d.ts')
   const dtsTmp = join(outdir, `.tmp-index.d.ts-${process.pid}`)
@@ -373,4 +402,4 @@ export declare function collectBody(
   renameSync(dtsTmp, dtsOut)
 }
 
-console.log(`[dsh-hotline] build done: ${outdir}/index.js (host) + ${outdir}/index.d.ts + ${outdir}/sense-worker.mjs + ${outdir}/tts-vits-worker.cjs + ${outdir}/client.js (browser)`)
+console.log(`[dsh-hotline] build done: ${outdir}/index.js (host) + ${outdir}/index.d.ts + ${outdir}/sense-worker.mjs + ${outdir}/kws-worker.mjs + ${outdir}/tts-vits-worker.cjs + ${outdir}/client.js (browser)`)
