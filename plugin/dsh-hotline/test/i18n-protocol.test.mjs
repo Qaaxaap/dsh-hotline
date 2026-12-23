@@ -130,6 +130,16 @@ t('中英文两版：zh 含中文、en 无中文；两版都要求用「用户�
   assert.ok(/interrupt/i.test(P.spokenPrompt('en')) && P.spokenPrompt('zh').includes('插话'))
   assert.ok(/Markdown/.test(P.spokenPrompt('en')) && /Markdown/.test(P.spokenPrompt('zh')))
 })
+t('wakePrompt：列出本会话唤醒词并说明开头唤醒词只是呼叫口令；空名单不注入', () => {
+  const zh = P.wakePrompt('zh', ['干客服的', '小鲸鱼'])
+  assert.ok(zh.includes('干客服的') && zh.includes('小鲸鱼'))
+  assert.ok(zh.includes('唤醒词') && zh.includes('忽略开头的唤醒词'))
+  assert.ok(!P.wakePrompt('zh', ['  ', '']), '空唤醒词不产生提示')
+  const en = P.wakePrompt('en', ['wakeup'])
+  assert.ok(!CJK.test(en))
+  assert.ok(/\[Wake words\]/.test(en) && en.includes('"wakeup"') && /Ignore a leading wake word/.test(en))
+  assert.equal(P.wakePrompt('en', []), '')
+})
 t('normalizePromptLang：缺失/非法/旧客户端 → zh；zh* → zh；其它 → en', () => {
   for (const v of [undefined, null, '', 123, {}, 'x'.repeat(40)]) assert.equal(P.normalizePromptLang(v), 'zh', String(v))
   for (const v of ['zh', 'zh-CN', 'ZH-tw']) assert.equal(P.normalizePromptLang(v), 'zh')

@@ -14,7 +14,7 @@ A voice hotline for **DeepSeek Harness (DSH)** 0.3.x: keep a DSH page open (it m
 
 ## Requirements
 
-- DSH `0.3.0-rc.2` and `0.3.0-rc.4` verified (`engines.dsh: >=0.3.0-rc.2 <0.4.0-0`, supporting 0.3.x); DSH 0.1/0.2 are no longer supported.
+- DSH `0.3.0-rc.2`, `0.3.0-rc.4`, and `0.3.0-rc.5` verified (`engines.dsh: >=0.3.0-rc.2 <0.4.0-0`, supporting 0.3.x); DSH 0.1/0.2 are no longer supported.
 - Node.js `^24.22.3` or `>=26.13.1`.
 - The Web profile must enable the official `voice-input` and `read-aloud` bundles and have a DeepSeek sign-in or API key.
 - A browser with `getUserMedia`, Web Audio, and `AudioWorklet` (Chrome / Edge / Firefox / Safari 16+) or the official desktop app. Keep the page open; background capture and playback work, but some browsers restrict background `AudioContext` or mic permission, so allow them in browser settings.
@@ -46,7 +46,7 @@ Restart the DSH host after installing or upgrading. The KWS model is downloaded 
 ### Speaking
 
 - **Speak directly**: in voice mode (when there are no wake words) or inside a follow-up window. If a DSH page has focus, the final text is previewed for about 2 seconds and `Esc` cancels sending; without focus the message is sent immediately.
-- **Wake word**: say a registered Chinese wake word followed by a command; the whole sentence, including the wake word, goes to the bound sessions. Saying only the wake word sends the fixed Chinese message `（用户只说了唤醒词“A”，没有说具体内容，可能希望你继续）`. Unknown or unbound wake words show a notice and send nothing.
+- **Wake word**: say a registered Chinese wake word followed by a command; the whole sentence, including the wake word, goes to the bound sessions unchanged. Saying only the wake word sends the fixed Chinese message `（用户只说了唤醒词“A”，没有说具体内容，可能希望你继续）`. The voice system prompt tells the model that wake words bound to this session are call phrases only, so a leading wake word is not treated as request content. Unknown or unbound wake words show a notice and send nothing.
 - **Hold `Ctrl` to talk**: only while a DSH page has focus. After about 180 ms it starts recording; release sends immediately; pressing another key (such as `Ctrl+C`) or losing focus cancels. Unless `interruptMode=off`, holding `Ctrl` is also the manual interrupt key.
 - **Interrupt (`interruptMode`)**: default `open`; during playback, two consecutive frames judged as speech above the echo floor stop playback and start recording the next utterance, routed to the sessions that were speaking. `hold` interrupts only while holding `Ctrl`; `off` disables open-mic interruption. `Esc` with focus stops playback.
 - **Stop**: stops playback and clears the queue without recording; requires a focused page.

@@ -395,3 +395,56 @@ test('设置变更向所有已打开页面广播 settings-changed（跨页同步
   assert.ok(s2.events().some((e) => e.type === 'settings-changed'), '第二页应收到 settings-changed')
   assert.ok(s1.events().some((e) => e.type === 'settings-changed'), '第一页也应收到 settings-changed')
 })
+
+
+test('system prompt：为本会话绑定的唤醒词注入呼叫口令说明，关闭口语化提示时仍注入', async (t) => {
+  const h = await withHost(t)
+  h.seedWakeTokens(['小爱同学', '小鲸鱼', '大鲸鱼'])
+  await attachTab(h, 'tab-1', 's1', true)
+  const reg = await h.toolsByName().get('hotline_register').execute({ name: '小爱同学', type: 'exclusive' }, { agent: { id: 's1' } })
+  assert.match(reg.text, /registered/)
+  const toggle = await h.call('/hotline/toggle', { body: { on: true, sessionId: 's1', tabId: 'tab-1' } })
+  assert.equal(toggle.status, 200)
+  const hook = h.hooks.get('system-prompt/assemble')
+  assert.equal(typeof hook, 'function')
+  const assemble = async (agentId) => {
+    const assembly = { sections: [] }
+    await hook(assembly, { agent: { id: agentId } }, () => {})
+    return assembly.sections
+  }
+  // 默认口语化提示开启：同时注入口语化与唤醒词两节
+  const sections = await assemble('s1')
+  const spoken = sections.find((x) => x.name === 'hotline:spoken-format')
+  const wake = sections.find((x) => x.name === 'hotline:voice-wake')
+  assert.ok(spoken && wake)
+  assert.match(wake.text, /小爱同学/)
+  assert.match(wake.text, /忽略开头/)
+  // 未绑定唤醒词的会话不注入唤醒词节
+  assert.equal((await assemble('s2')).some((x) => x.name === 'hotline:voice-wake'), false)
+  // 关闭口语化提示：唤醒词说明仍需注入（模型仍要知道开头的唤醒词不是请求内容）
+  assert.equal((await h.call('/hotline/settings', { body: { spokenFormat: false } })).status, 200)
+  const sections2 = await assemble('s1')
+  assert.equal(sections2.some((x) => x.name === 'hotline:spoken-format'), false)
+  const wake2 = sections2.find((x) => x.name === 'hotline:voice-wake')
+  assert.ok(wake2 && wake2.text.includes('小爱同学'))
+  // 后续窗口结束/退出语音模式后（currentTargets 清空），多步 agent 仍需看到唤醒词说明
+  assert.equal((await h.call('/hotline/toggle', { body: { on: false, sessionId: 's1', tabId: 'tab-1' } })).status, 200)
+  const afterWindow = await assemble('s1')
+  assert.equal(afterWindow.some((x) => x.name === 'hotline:spoken-format'), false)
+  assert.ok(afterWindow.find((x) => x.name === 'hotline:voice-wake')?.text.includes('小爱同学'))
+  // 会话隔离：s2 只看到自己绑定的唤醒词，不串 s1 的词
+  const reg2 = await h.toolsByName().get('hotline_register').execute({ name: '小鲸鱼', type: 'exclusive' }, { agent: { id: 's2' } })
+  assert.match(reg2.text, /registered/)
+  const s1Wake = (await assemble('s1')).find((x) => x.name === 'hotline:voice-wake')
+  const s2Wake = (await assemble('s2')).find((x) => x.name === 'hotline:voice-wake')
+  assert.ok(s1Wake && s2Wake)
+  assert.ok(s1Wake.text.includes('小爱同学') && !s1Wake.text.includes('小鲸鱼'))
+  assert.ok(s2Wake.text.includes('小鲸鱼') && !s2Wake.text.includes('小爱同学'))
+  // 群发词对每个绑定会话可见
+  const group = await h.call('/hotline/wake-words', { body: { action: 'add', name: '大鲸鱼', type: 'group', sessions: ['s1', 's2'] } })
+  assert.equal(group.status, 200)
+  for (const sid of ['s1', 's2']) {
+    const w = (await assemble(sid)).find((x) => x.name === 'hotline:voice-wake')
+    assert.ok(w && w.text.includes('大鲸鱼'), `${sid} 应看到群发唤醒词`)
+  }
+})

@@ -10,7 +10,7 @@
 ### v1 产品改造（未发布）
 
 - **语音服务**：默认改用 DSH 官方语音服务 `deepseek-asr` / `deepseek-tts`（`speechToText`/`textToSpeech`），整段识别（120 秒 / 8MiB 上限，语言自动），朗读按字符计费且已提交请求不自动重试；DeepSeek 不可用不自动切换本地/Edge。本地流式 ASR 与本地 TTS 保留为显式可选后端/引擎，`deepseek` 成为默认 TTS 引擎。
-- **唤醒词与路由**：新增本地 KWS（sherpa-onnx zh-en 3M，ModelScope 固定 revision/SHA）与 `pinyin-pro` 关键词生成；仅中文唤醒词，OOV 注册时拒绝；`wakeNames` 支持独占/群发、用户优先、默认目标、后续追问窗口（默认 10 秒）；新增 `hotline_register` 工具。唤醒词与命令连说整句保留；只说唤醒词发送固定文案。
+- **唤醒词与路由**：新增本地 KWS（sherpa-onnx zh-en 3M，ModelScope 固定 revision/SHA）与 `pinyin-pro` 关键词生成；仅中文唤醒词，OOV 注册时拒绝；`wakeNames` 支持独占/群发、用户优先、默认目标、后续追问窗口（默认 10 秒）；新增 `hotline_register` 工具。唤醒词与命令连说整句保留；只说唤醒词发送固定文案。语音系统提示注入本会话绑定的唤醒词说明（`hotline:voice-wake`），告诉模型消息开头的唤醒词只是呼叫口令，避免把任意唤醒词误当成请求内容。
 - **交互重写**：去掉 `toggle/hold/once`、草稿自动发送、文本匹配 `wakeWord`、空闲退出、自动恢复、旧打断档位；保留“唤醒词 / 按住 Ctrl / 点麦克风”。有焦点页识别结果预览约 2 秒（`previewMs`，Esc 取消），无焦点页直接发送；`Esc` 优先取消预览、其次停止朗读、再双击退出。
 - **朗读与打断**：新增 `SpeechCoordinator` 全局串行 TTS 队列与播放回执；`hotline_speak` 阻塞到播放完成或被用户打断（打断返回正常文本）；`interruptMode=open|hold|off`（默认 `open`）；`runningMessageMode=steer|queue|cancel`（默认 `steer`）；打断时从预录环起录下一句并路由给刚才朗读的会话；`ackTimeoutMs` 兜底防永久阻塞；`audio-stop` 按 `playbackId` 局部清理。
 - **浏览器端**：新增 `voice-controller` 与重写 UI：麦克风按钮/右键/`⋯` 菜单、状态条、字幕浮层、目标选择、自动朗读/字幕/状态条开关；一个页面采集，收音页关闭自动换页；后台可继续播放；`backgroundListening` 支持始终待机监听。

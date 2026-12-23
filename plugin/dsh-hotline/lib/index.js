@@ -1,4 +1,4 @@
-globalThis.__HOTLINE_BUILD_TAG__ = "4786c7c";
+globalThis.__HOTLINE_BUILD_TAG__ = "eeb46d3";
 
 // src/settings-schema.ts
 import { homedir } from "node:os";
@@ -1831,7 +1831,7 @@ var en = {
   ttsDownloading: "Downloading\u2026",
   ttsDeleting: "Deleting\u2026",
   ttsDownloadHint: "Download this engine's local model; becomes ready immediately after",
-  dataFlowHint: "Data flow: ASR recognition (zipformer2+SenseVoice) is always local; TTS playback depends on engine (edge=Microsoft cloud, openai/mimo=third-party cloud, vits/kokoro=local)",
+  dataFlowHint: "Data flow: ASR recognition defaults to DeepSeek cloud via DSH and loads locally only with the local backend or fallback enabled; TTS playback depends on engine (deepseek=DeepSeek cloud, edge=Microsoft cloud, openai/mimo=third-party cloud, vits/kokoro=local)",
   ttsDeleteHint: "Delete local models (frees space; auto re-downloads on next use)",
   kokoroModelInt8: "int8 (default)",
   kokoroModelFp32: "fp32 (better quality)",
@@ -5537,6 +5537,14 @@ function previewSample(engine, voice) {
   if (engine === "vits") return SAMPLE_ZH;
   const m = /^([a-z]{2,3})-/i.exec(voice);
   return m && SAMPLE_BY_LANG[m[1].toLowerCase()] || SAMPLE_EN;
+}
+function wakePrompt(lang, wakeNames) {
+  const names = wakeNames.map((n) => n.trim()).filter((n) => n.length > 0);
+  if (names.length === 0) return "";
+  if (lang === "en") {
+    return `[Wake words] Wake words bound to this session: ${names.map((n) => `"${n}"`).join(", ")}. Voice messages from the user may begin with one of these wake words; they are only the phrase used to wake the assistant and are not part of the request. Ignore a leading wake word when interpreting the request; do not treat it as an instruction, a name, or something to explain, and answer only the content after it.`;
+  }
+  return `\u3010\u5524\u9192\u8BCD\u3011\u672C\u4F1A\u8BDD\u7ED1\u5B9A\u7684\u5524\u9192\u8BCD\uFF1A${names.map((n) => `\u201C${n}\u201D`).join("\u3001")}\u3002\u7528\u6237\u901A\u8FC7\u8BED\u97F3\u53D1\u6765\u7684\u6D88\u606F\u5F00\u5934\u53EF\u80FD\u5305\u542B\u8FD9\u4E9B\u5524\u9192\u8BCD\uFF1B\u5B83\u4EEC\u53EA\u662F\u5524\u9192\u52A9\u624B\u7684\u53E3\u4EE4\uFF0C\u4E0D\u5C5E\u4E8E\u7528\u6237\u7684\u8BF7\u6C42\u5185\u5BB9\u3002\u7406\u89E3\u8BF7\u6C42\u65F6\u5FFD\u7565\u5F00\u5934\u7684\u5524\u9192\u8BCD\uFF0C\u4E0D\u8981\u628A\u5B83\u5F53\u4F5C\u6307\u4EE4\u3001\u79F0\u547C\u6216\u9700\u8981\u89E3\u91CA\u7684\u5BF9\u8C61\uFF0C\u53EA\u56DE\u5E94\u7528\u6237\u540E\u9762\u7684\u5B9E\u9645\u5185\u5BB9\u3002`;
 }
 
 // src/tts-mimo.ts
@@ -9992,6 +10000,8 @@ var inject = ["webServer", "settings", "sessions"];
 var MUTED_STREAMS_WITHOUT_TURN = 4;
 var VOICE_SPOKEN_SECTION = "hotline:spoken-format";
 var VOICE_SPOKEN_SECTION_ORDER = 10300;
+var VOICE_WAKE_SECTION = "hotline:voice-wake";
+var VOICE_WAKE_SECTION_ORDER = 10301;
 var MAX_JSON_BODY = 16 * 1024;
 var MAX_AUDIO_BODY = 512 * 1024;
 function parsePcmF32(raw) {
@@ -11367,16 +11377,34 @@ function apply(ctx, config) {
     }
     return next();
   });
+  const wakeNamesForSession = (agentId) => {
+    const names = registry.list().filter((entry) => entry.sessions.includes(agentId)).map((entry) => entry.name);
+    const current = listenerRef?.state().wakeName;
+    if (current && listenerRef?.currentTargets().includes(agentId) && !names.includes(current)) names.push(current);
+    return [...new Set(names)];
+  };
   ctx.on("system-prompt/assemble", (assembly, context, next) => {
-    if (!config.enabled || !vset.spokenFormat) return next();
+    if (!config.enabled) return next();
     const agentId = context.agent?.id;
-    if (agentId !== void 0 && (listenerRef?.currentTargets().includes(agentId) || agentId === listenerRef?.state().activeSessionId)) {
-      const spokenSection = {
-        name: VOICE_SPOKEN_SECTION,
-        text: spokenPrompt(activeVoiceLang),
-        order: VOICE_SPOKEN_SECTION_ORDER
+    if (agentId === void 0) return next();
+    if (listenerRef?.currentTargets().includes(agentId) || agentId === listenerRef?.state().activeSessionId) {
+      if (vset.spokenFormat) {
+        const spokenSection = {
+          name: VOICE_SPOKEN_SECTION,
+          text: spokenPrompt(activeVoiceLang),
+          order: VOICE_SPOKEN_SECTION_ORDER
+        };
+        assembly.sections.push(spokenSection);
+      }
+    }
+    const wakeNames = wakeNamesForSession(agentId);
+    if (wakeNames.length > 0) {
+      const wakeSection = {
+        name: VOICE_WAKE_SECTION,
+        text: wakePrompt(activeVoiceLang, wakeNames),
+        order: VOICE_WAKE_SECTION_ORDER
       };
-      assembly.sections.push(spokenSection);
+      assembly.sections.push(wakeSection);
     }
     return next();
   });

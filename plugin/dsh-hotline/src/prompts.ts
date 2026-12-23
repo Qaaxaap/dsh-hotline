@@ -72,3 +72,24 @@ export function previewSample(engine: TtsEngineKind, voice: string): string {
   const m = /^([a-z]{2,3})-/i.exec(voice)
   return (m && SAMPLE_BY_LANG[m[1].toLowerCase()]) || SAMPLE_EN
 }
+
+/**
+ * 唤醒词上下文说明（注入 system prompt）：告诉模型本会话的唤醒词只是呼叫口令。
+ * 用户消息保持原样（含唤醒词）；若不作说明，模型可能把“干客服的”等任意唤醒词误当成问题内容。
+ */
+export function wakePrompt(lang: PromptLang, wakeNames: readonly string[]): string {
+  const names = wakeNames.map((n) => n.trim()).filter((n) => n.length > 0)
+  if (names.length === 0) return ''
+  if (lang === 'en') {
+    return (
+      `[Wake words] Wake words bound to this session: ${names.map((n) => `"${n}"`).join(', ')}. ` +
+      'Voice messages from the user may begin with one of these wake words; they are only the phrase used to wake the assistant and are not part of the request. ' +
+      'Ignore a leading wake word when interpreting the request; do not treat it as an instruction, a name, or something to explain, and answer only the content after it.'
+    )
+  }
+  return (
+    `【唤醒词】本会话绑定的唤醒词：${names.map((n) => `“${n}”`).join('、')}。` +
+    '用户通过语音发来的消息开头可能包含这些唤醒词；它们只是唤醒助手的口令，不属于用户的请求内容。' +
+    '理解请求时忽略开头的唤醒词，不要把它当作指令、称呼或需要解释的对象，只回应用户后面的实际内容。'
+  )
+}

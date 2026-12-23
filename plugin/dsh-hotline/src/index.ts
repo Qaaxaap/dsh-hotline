@@ -42,7 +42,7 @@ import { engineRebuildReason } from './engine-rebuild.ts'
 import { applyClearSecrets, buildSettingsGetView, mergePresetApiKeys } from './settings-view.ts'
 import { asTtsEngineKind, isLocalEngine, type TtsEngineKind } from './engine-kind.ts'
 import { MimoTtsEngine } from './tts-mimo.ts'
-import { normalizePromptLang, previewSample, spokenPrompt, type PromptLang } from './prompts.ts'
+import { normalizePromptLang, previewSample, spokenPrompt, wakePrompt, type PromptLang } from './prompts.ts'
 import { pickKnownKeys, readOverrides, settingsFilePath, unknownKeys, writeOverrides } from './settings-store.ts'
 import { createSpeechAdapter } from './dsh-speech.ts'
 import { DeepSeekTtsEngine } from './tts-deepseek.ts'
@@ -100,6 +100,8 @@ interface TurnPos {
 const MUTED_STREAMS_WITHOUT_TURN = 4
 const VOICE_SPOKEN_SECTION = 'hotline:spoken-format'
 const VOICE_SPOKEN_SECTION_ORDER = 10300
+const VOICE_WAKE_SECTION = 'hotline:voice-wake'
+const VOICE_WAKE_SECTION_ORDER = 10301
 const MAX_JSON_BODY = 16 * 1024
 const MAX_AUDIO_BODY = 512 * 1024
 
@@ -1463,16 +1465,40 @@ export function apply(ctx: Context, config: Config): void {
     }
     return next()
   })
+  // 会话绑定的唤醒词（供 system prompt 说明“开头唤醒词只是呼叫口令”）。
+  const wakeNamesForSession = (agentId: string): string[] => {
+    const names = registry
+      .list()
+      .filter((entry) => entry.sessions.includes(agentId))
+      .map((entry) => entry.name)
+    const current = listenerRef?.state().wakeName
+    if (current && listenerRef?.currentTargets().includes(agentId) && !names.includes(current)) names.push(current)
+    return [...new Set(names)]
+  }
   ctx.on('system-prompt/assemble', (assembly: PromptAssembly, context: AgentCarriedContext, next) => {
-    if (!config.enabled || !vset.spokenFormat) return next()
+    if (!config.enabled) return next()
     const agentId = context.agent?.id
-    if (agentId !== undefined && (listenerRef?.currentTargets().includes(agentId) || agentId === listenerRef?.state().activeSessionId)) {
-      const spokenSection: AssembledSection & { order: number } = {
-        name: VOICE_SPOKEN_SECTION,
-        text: spokenPrompt(activeVoiceLang),
-        order: VOICE_SPOKEN_SECTION_ORDER,
+    if (agentId === undefined) return next()
+    if (listenerRef?.currentTargets().includes(agentId) || agentId === listenerRef?.state().activeSessionId) {
+      if (vset.spokenFormat) {
+        const spokenSection: AssembledSection & { order: number } = {
+          name: VOICE_SPOKEN_SECTION,
+          text: spokenPrompt(activeVoiceLang),
+          order: VOICE_SPOKEN_SECTION_ORDER,
+        }
+        assembly.sections.push(spokenSection)
       }
-      assembly.sections.push(spokenSection)
+    }
+    // 唤醒词上下文与 spokenFormat、后续窗口/多步状态独立：只要本会话绑定了唤醒词，
+    // 每一步的 system prompt 都说明“开头唤醒词只是呼叫口令”（窗口过期后旧用户消息仍含唤醒词）。
+    const wakeNames = wakeNamesForSession(agentId)
+    if (wakeNames.length > 0) {
+      const wakeSection: AssembledSection & { order: number } = {
+        name: VOICE_WAKE_SECTION,
+        text: wakePrompt(activeVoiceLang, wakeNames),
+        order: VOICE_WAKE_SECTION_ORDER,
+      }
+      assembly.sections.push(wakeSection)
     }
     return next()
   })

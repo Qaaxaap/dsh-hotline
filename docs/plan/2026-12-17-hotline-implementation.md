@@ -13,7 +13,7 @@
   - 默认：`ttsEngine=deepseek`、`readAloud=off`、`asrBackend=deepseek`、`allowLocalFallback=false`、`backgroundListening=false`、`followUpWindowMs=10000`、`previewMs=2000`、`interruptMode=open`、`runningMessageMode=steer`。
   - 保留：现有 TTS 引擎与模型、音色/语速、OpenAI/MiMo、字幕/状态条、纠错词、LLM 纠错、口语化提示、工具提示音、`echoGateDb`、`yieldMs`、`backchannelYield`、`bargeInSalvage`、快捷键、局域网、模型源/缓存、自动朗读、本地 ASR 的 `senseVoice`/`senseITN`（只服务本地后端，`senseVoice` 默认关）。
 - 唤醒词模型从 ModelScope 作者仓库 `pkufool/icefall-kws-zipformer-zh-en-3M-2025-12-20` 固定 revision `541d04e28be57efc6fdf46a341da09e043a37b52` 逐文件下载，沿用现有 SHA-256 校验、断点续传、超时和下载状态；下载白名单增加 `modelscope.cn`。
-- 兼容声明收窄到 DSH `>=0.3.0-rc.2 <0.4.0-0`；已验证 `0.3.0-rc.2` 与 `0.3.0-rc.4`（后者完成独立 profile 真实端到端验收）；历史 0.1/0.2 证据保留归档，不再作为受支持矩阵。
+- 兼容声明收窄到 DSH `>=0.3.0-rc.2 <0.4.0-0`；已验证 `0.3.0-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5`（rc.4 完成独立 profile 真实端到端验收，rc.5 完成锚点与双端类型补验）；历史 0.1/0.2 证据保留归档，不再作为受支持矩阵。
 
 ## 2. 总体结构
 
@@ -95,6 +95,7 @@ host 维护：
 - 唤醒词命中、按住 `Ctrl`、或已醒着检测到语音时，从预录环起点开始组段；端点由 VAD 静音（`silenceMs`）或 `Ctrl` 松开触发。
 - 唤醒词与命令连说时，段落包含唤醒词；整句原样发送。只听到唤醒词（最终文本为空、或规范化后等于唤醒词）时发送固定文案：
   `（用户只说了唤醒词“A”，没有说具体内容，可能希望你继续）`
+- 语音系统提示另注入 `hotline:voice-wake` 节：只要本会话绑定了唤醒词，每一步 system prompt 都列出这些唤醒词并说明消息开头的唤醒词只是呼叫口令、需要忽略；用户消息本身不改写。该节不依赖 `spokenFormat` 与后续窗口状态，由 `wakePrompt` 生成。
 - 录音在 120 秒时停止并报错；不自动切分或重试计费请求。
 - ASR 完成后的处理顺序：`asrReplacements` →（可选）`llmCorrect` → 决定消息 → 预览/发送。
 
