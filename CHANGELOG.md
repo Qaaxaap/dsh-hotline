@@ -17,7 +17,7 @@
 - **设置**：新增 `wakeNames`、`defaultTargetSession`、`asrBackend`、`allowLocalFallback`、`backgroundListening`、`followUpWindowMs`、`previewMs`、`interruptMode`、`runningMessageMode`；默认 `ttsEngine=deepseek`、`readAloud=off`、`senseVoice=false`；删除旧交互设置且不迁移旧 `dsh-voice-mode` 设置；所有设置保存后即时生效。
 - **兼容收窄**：只支持 DSH `>=0.3.0-rc.2 <0.4.0-0`，Node `^24.22.3 || >=26.13.1`；`dsh.client.inject` 9→8（移除 `dsh-client-ui-settings-plugins`）；支持矩阵 2/2/2（`0.3.0-rc.2`、`0.3.0-rc.4`），历史 0.1/0.2 证据归档；devShell 改用 Node 24。
 - **测试与文档**：新增 `listener`、`tools`、`outbound`、`speech-coordinator`、`audio-engine`（按 playbackId 跳过）、`mic-capture`、`echo-reference`、`vad`、`voice-controller`、`host-protocol` 等行为测试；退役旧交互测试；重写根 README、插件中英文 README、CONTEXT、STATE 与执行计划；补充 KWS 模型 Apache-2.0 与 `pinyin-pro` MIT 声明。
-- **兼容补验**：覆盖 DSH `0.3.0-rc.4`（2026-12-23 上游 latest/next）：8 项锚点、host/client 双 typecheck（cordis 4.2.1）与独立 profile 真实端到端验收通过；支持矩阵 2/2/2、CI typecheck 矩阵与每日巡检同步。真实 E2E 发现并修复两处显示缺陷：插件 locale/package 描述仍写旧本地流式链路；设置卡引擎徽标把 DeepSeek 显示为“ASR local · TTS local”。真实 DeepSeek ASR/TTS、`hotline_register`、KWS 真实唤醒、`hotline_speak` 浏览器播放回执与预览/Esc、隐藏页后台播放/打断均已实测，详见 `docs/compat-contract.md` §40 与执行计划。
+- **兼容补验**：覆盖 DSH `0.3.0-rc.4` 与 `0.3.0-rc.5`（2026-12-23 上游 latest/next）：rc.4 完成 8 项锚点、host/client 双 typecheck（cordis 4.2.1）与独立 profile 真实端到端验收；rc.5 完成 8 项锚点与 host/client 双 typecheck（真实 E2E 未重跑）。支持矩阵 3/3/3、CI typecheck 矩阵与每日巡检同步（latest=rc.4、next=rc.5 均在现行集）。真实 E2E 发现并修复两处显示缺陷：插件 locale/package 描述仍写旧本地流式链路；设置卡引擎徽标把 DeepSeek 显示为“ASR local · TTS local”。真实 DeepSeek ASR/TTS、`hotline_register`、KWS 真实唤醒、`hotline_speak` 浏览器播放回执与预览/Esc、隐藏页后台播放/打断均已实测，详见 `docs/compat-contract.md` §40 与执行计划。
 
 ### 依赖安全
 
@@ -29,7 +29,7 @@
 
 ### 兼容
 
-- **覆盖 dsh `0.3.0-rc.4`**（2026-12-23 上游 latest/next）：Node 不变（`^24.22.3 || >=26.13.1`），四个宿主类型包 cordis peer 保持 `~4.2.1` → 类型映射新增 `0.3.0-rc.4 → 4.2.1`；锚点 8/8、双 typecheck、独立 profile 真实端到端验收通过（真实 DeepSeek ASR/TTS、本地 KWS 唤醒、`hotline_register`/`hotline_speak`、浏览器预览/Esc 与播放回执、设置即时生效）。支持矩阵 2/2/2（`0.3.0-rc.2`、`0.3.0-rc.4`），CI typecheck 矩阵与 `check-anchors` 默认集同步；每日巡检 `latest`/`next` 已在现行集内。实证见 `docs/compat-contract.md` §40。
+- **覆盖 dsh `0.3.0-rc.4` 与 `0.3.0-rc.5`**（2026-12-23 上游 latest/next）：Node 不变（`^24.22.3 || >=26.13.1`），四个宿主类型包 cordis peer 保持 `~4.2.1` → 类型映射新增 `0.3.0-rc.4 → 4.2.1`、`0.3.0-rc.5 → 4.2.1`；两个版本均通过 8/8 锚点与双 typecheck，rc.4 另完成独立 profile 真实端到端验收（真实 DeepSeek ASR/TTS、本地 KWS 唤醒、`hotline_register`/`hotline_speak`、浏览器预览/Esc 与播放回执、设置即时生效）。支持矩阵 3/3/3（`0.3.0-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5`），CI typecheck 矩阵与 `check-anchors` 默认集同步；每日巡检 `latest=0.3.0-rc.4`、`next=0.3.0-rc.5` 均在现行集内。实证见 `docs/compat-contract.md` §40。
 - **覆盖 dsh `0.3.0-rc.3`**（2026-12-16 上游 latest/next 通道）：Node 要求不变（`^24.22.3 || >=26.13.1`），cordis peer 由 `~4.2.0` 上调为 **`~4.2.1`** → 类型映射新增 `0.3.0-rc.3 → 4.2.1`（保留旧映射）；锚点 8 项存在 + 1 项已登记例外、双 typecheck（cordis 4.2.1）、隔离核心 runtime 冒烟（Node 24.24.0，端口 3186）全绿。现行集保持 11 版（0.3 线 `rc.2` → `rc.3` 轮换）、历史全集 33→**34 版**、核心冒烟 30→**31**；CI typecheck 矩阵与 `check-anchors` 默认集同步。实证见 `docs/compat-contract.md` §39。
 
 ### 维护

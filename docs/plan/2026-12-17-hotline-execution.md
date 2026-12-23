@@ -103,7 +103,7 @@ nix develop --command node node_modules/typescript/bin/tsc -p tsconfig.json --no
 
 范围：`engines.dsh`/Node、CI、`verify-dual.sh`/`typecheck-dual.sh`/`check-engines-matrix.mjs`/`check-anchors.mjs`、`dsh.client.inject`（9→8）、README/CONTEXT/AGENTS/STATE/compat-contract/dependency-policy/TEST-SYSTEM/QA、`index.d.ts`/`verify-client`/`package-install`/notices、`verify-install`。
 
-- [x] 兼容矩阵收窄为 DSH 0.3.x（2/2/2：0.3.0-rc.2、0.3.0-rc.4；rc.4 完成真实独立 profile 端到端验收），Node 24.22.3 devShell；历史 0.1/0.2 证据保留在 compat-contract/archive。
+- [x] 兼容矩阵收窄为 DSH 0.3.x（3/3/3：0.3.0-rc.2、0.3.0-rc.4、0.3.0-rc.5；rc.4 完成真实独立 profile 端到端验收，rc.5 完成锚点与双端类型补验），Node 24.22.3 devShell；历史 0.1/0.2 证据保留在 compat-contract/archive。
 - [x] 文档设置表与新 schema 同步；`settings-doc-consistency` 通过。
 - [x] `doc-current-anchors`、`check-doc-anchors` 基线更新（历史文档加历史标记；undecidable 基线 225 并留提高理由）；不删历史证据。
 - [x] KWS 模型（Apache-2.0）与 `pinyin-pro`（MIT）归属写入 `ACKNOWLEDGMENTS.md`/`THIRD_PARTY_NOTICES.md`/依赖说明；notices 版本校验通过。
@@ -183,29 +183,23 @@ nix develop --command node node_modules/typescript/bin/tsc -p tsconfig.json --no
 ## 6. 最终门禁结果（2026-12-23）
 
 - `nix develop --command just check`：通过（`check-doc-anchors` / `check-root-manifest` / `check-notices` / `check-release-sync` / `lint-shell` / `check-lib-drift` / `typecheck` / `build` / 88 个测试文件全部通过，约 15s）。
-- `nix develop --command just check-engines`：通过（`>=0.3.0-rc.2 <0.4.0-0`，现行 2 版 / 历史 2 版；rc.4 已于 2026-12-23 真实端到端验收）。
-- `nix develop --command just check-anchors`：通过（`0.3.0-rc.2`、`0.3.0-rc.4`，各 8 个 `dsh.client.inject` 锚点）。
-- `bash scripts/typecheck-dual.sh 0.3.0-rc.4`：通过（host/client，cordis 4.2.1）。
+- `nix develop --command just check-engines`：通过（`>=0.3.0-rc.2 <0.4.0-0`，现行 3 版 / 历史 3 版；rc.4 已完成真实端到端验收，rc.5 完成锚点与双端类型补验）。
+- `nix develop --command just check-anchors`：通过（`0.3.0-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5`，各 8 个 `dsh.client.inject` 锚点）。
+- `bash scripts/typecheck-dual.sh 0.3.0-rc.5`：通过（host/client，cordis 4.2.1）；rc.4 同矩阵已通过。
 - `nix develop --command just verify-install`：通过（pnpm + npm 全新安装、入口加载与随包文件）。
 - `nix develop --command just check-doc-anchors`：通过（errors=0、drift=0、undecidable=214 与基线精确一致；基线抬高曾在 v1 文档重写时显式留痕，随后因删除死代码/退役文档引用收紧到 214）。
 - 版本：根包与插件包仍为 `0.7.55`；v1 记在 CHANGELOG 的 `[Unreleased]`，不执行 npm 发布或推 tag。
-- 真实端到端验收（2026-12-23，独立 profile + 无头 Chromium/Firefox + 用户批准的 DeepSeek 计费调用）见第 8 节；隐藏页后台播放/打断已在 Chromium 实测；仍未经真机验证：真实硬件麦克风、Firefox 隐藏/后台播放、旧隔离核心冒烟与 Playwright 脚本（v0.x 接口，未纳入 v1 默认门禁）。
+- 真实端到端验收（2026-12-23，独立 profile + 无头 Chromium/Firefox + 用户批准的 DeepSeek 计费调用）见第 8 节；隐藏页后台播放/打断已在 Chromium 实测；仍未经真机验证：真实硬件麦克风、Firefox 隐藏/后台播放、rc.5 的真实 profile E2E；旧隔离核心冒烟脚本仍检查已移除的旧状态路由与旧界面、本轮未实跑，Playwright 旧脚本未按 v1 更新。
 - 已修复的审查发现：见 4.1 与 4.1.1；用户已确认删除退役模块与 18 个旧测试。
 
 ## 7. 提交记录
 
-v1 按模块拆成以下提交（本地历史，未推送远程、未推 tag、未执行 npm 发布；实际哈希见 `git log`）：
+v1 主改动按模块拆成 8 个提交（`541d029..4786c7c`），随后追加：
 
-1. `feat(speech): 增加 DSH 语音适配、DeepSeek TTS 与全局播放队列`
-2. `feat(kws): 实现本地唤醒词、注册表、发送策略与采集回声模块`
-3. `feat(host): 实现中心监听管线、工具、新路由与设置定义`
-4. `feat(client): 重写浏览器语音控制器、设置面板与界面`
-5. `chore(legacy): 退役旧交互模块与测试`
-6. `chore(compat): 收窄 DSH 0.3.x 支持并更新兼容门禁`
-7. `docs: 重写 v1 用户与开发者文档并记录审查`
-8. `chore(lib): 重建主机与客户端产物`
+9. `fix(ui): 修正插件市场描述与朗读引擎徽标`（d44ee85）
+10. `chore(compat): 纳入 DSH 0.3.0-rc.4 并通过真实端到端验收`（eeb46d3）
 
-说明：`lib/` 由全部源码共同构建，放在最后一个提交；中间提交只含源码/测试/配置/文档，单独检出时 `check-lib-drift` 可能因旧产物未同步而失败，最终提交与 `just check` 一致。审查基于最终树（reviewer-1 基础模块、reviewer-2 完整 diff 与修复复核），拆分不改变最终内容。
+以上 10 个提交已推送到 `origin/main`（未推 tag、未发布 npm）。本轮审查后追加：axios 安全修复、DSH 0.3.0-rc.5 补验、唤醒词上下文注入（`hotline:voice-wake`）、数据流向提示修正与文档澄清；实际哈希见 `git log`。审查过程：reviewer-1 基础模块、reviewer-2 完整 diff 与两轮复核、reviewer-3 并行独立审查；达成一致后提交/推送。
 
 ## 8. 真实 DSH 0.3.0-rc.4 端到端验收（2026-12-23）
 
@@ -221,4 +215,6 @@ v1 按模块拆成以下提交（本地历史，未推送远程、未推 tag、�
 - 隐藏页后台播放/打断（Chromium）：DSH 页 `hidden=true` 时 `hotline_speak` 继续播放并显示字幕“后台隐藏页面播放测试，请完整播放结束。”，工具自动回执“Finished speaking 19 characters.”；隐藏页播放中 `/control interrupt` 停止并进入 listening，工具返回正常打断文案。
 - 设置面板：Settings → Voice Mode 卡片渲染、`readAloud` 切换即时写入（off→voice→off）、测试朗读按钮 `Testing…`→返回；跨页 `settings-changed` 广播已测。
 - 本轮发现并修复的显示缺陷：插件 locale/package 描述仍是旧链路；设置卡引擎徽标把 DeepSeek 显示为“ASR local · TTS local”。修复后 `just check` 重跑通过。
-- 未覆盖：真实硬件麦克风（用 Chromium 假麦克风文件输入真实 TTS 音频）；Firefox 后台/隐藏页播放与真实多标签页隐藏场景（隐藏页播放/打断仅用 Chromium 验证）；旧隔离核心冒烟与 Playwright 脚本未按 v1 更新。
+- rc.5 补验：`check-anchors` 8/8 通过、`typecheck-dual.sh 0.3.0-rc.5`（cordis 4.2.1）host/client 通过；未重跑真实 profile E2E；已纳入矩阵使每日巡检 latest=rc.4、next=rc.5 均通过。
+- 用户主 profile 实测（2026-12-23）：用唤醒词“干客服的”说出“干客服的呢”等语音消息成功进入当前会话；主会话经新会话 `hotline_speak` 播放测试段落时用户开口打断，工具返回正常打断文本；后台状态语音消息可正常收到。
+- 未覆盖：真实硬件麦克风（用 Chromium 假麦克风文件输入真实 TTS 音频）；Firefox 后台/隐藏页播放与真实多标签页隐藏场景（隐藏页播放/打断仅用 Chromium 验证）；rc.5 真实 profile E2E；旧隔离核心冒烟脚本仍检查已移除的旧状态路由与旧界面、本轮未实跑（`verify-dual.sh` 默认跳过，`--legacy-runtime` 显式启用），Playwright 旧脚本未按 v1 更新。

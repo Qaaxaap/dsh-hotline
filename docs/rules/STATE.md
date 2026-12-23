@@ -6,7 +6,7 @@
 
 - 最新已发布版本仍为 `v0.7.55`（上游 `dsh-voice-mode` 基线；CHANGELOG 最新已发布段）。v1 改造在工作区实现，尚未发布、未推 tag；`package.json` 版本暂保持 `0.7.55`，待发布时统一滚动。
 - v1 改造状态与提交记录见 [执行计划](../plan/2026-12-17-hotline-execution.md)。
-- 兼容性已收窄到 DSH **0.3.x**：`engines.dsh >=0.3.0-rc.2 <0.4.0-0`；Node `^24.22.3 || >=26.13.1`；支持矩阵 2/2/2（`0.3.0-rc.2`、`0.3.0-rc.4`；rc.4 已在独立 profile 真实端到端验收），历史 0.1/0.2 证据保留在 [兼容契约](../compat-contract.md) 与归档。
+- 兼容性已收窄到 DSH **0.3.x**：`engines.dsh >=0.3.0-rc.2 <0.4.0-0`；Node `^24.22.3 || >=26.13.1`；支持矩阵 3/3/3（`0.3.0-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5`；rc.4 已完成独立 profile 真实端到端验收，rc.5 完成锚点与双端类型补验），历史 0.1/0.2 证据保留在 [兼容契约](../compat-contract.md) 与归档。
 - `dsh.client.inject` 为 8 个锚点（移除 `@deepseek-ai/dsh-client-ui-settings-plugins`）；devShell 使用 Node 24.22.3。
 
 ## 本机运行态与部署边界

@@ -47,7 +47,7 @@ dsh plugin --profile web add .
 
 ## 兼容与验证
 
-- 兼容声明：已验证至 `0.3.0-rc.4`（`engines.dsh >=0.3.0-rc.2 <0.4.0-0`），当前支持矩阵 2/2/2（`0.3.0-rc.2`、`0.3.0-rc.4`；rc.4 已在独立 DSH profile + 无头浏览器真实端到端验收），完整证据与历史 0.1/0.2 归档见[兼容契约](docs/compat-contract.md)。
+- 兼容声明：已验证至 `0.3.0-rc.5`（`engines.dsh >=0.3.0-rc.2 <0.4.0-0`），当前支持矩阵 3/3/3（`0.3.0-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5`；rc.4 已完成独立 DSH profile + 无头浏览器真实端到端验收，rc.5 完成锚点与双端类型补验），完整证据与历史 0.1/0.2 归档见[兼容契约](docs/compat-contract.md)。
 - 自动测试使用假 `speechToText`/`textToSpeech`、假 KWS 后端与假浏览器音频，不调用真实付费接口、不下载大模型。真实 DeepSeek ASR/TTS（计费）、真实麦克风/KWS、真实 Firefox 后台与真实 DSH 装配为手工验收项，见[执行计划](docs/plan/2026-12-17-hotline-execution.md)。
 - 常用门禁：`just check`、`just check-engines`、`just check-anchors`、`just check-doc-anchors`、`just verify-install`。
 

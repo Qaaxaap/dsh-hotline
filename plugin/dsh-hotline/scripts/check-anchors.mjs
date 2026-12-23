@@ -34,6 +34,7 @@ const anchors = pkg?.dsh?.client?.inject ?? []
 const DEFAULT_TARGETS = [
   '0.3.0-rc.2',
   '0.3.0-rc.4',
+  '0.3.0-rc.5',
 ]
 const targets = process.argv.slice(2).length ? process.argv.slice(2) : DEFAULT_TARGETS
 

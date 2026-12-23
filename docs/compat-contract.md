@@ -4,15 +4,15 @@
 
 ## 现行验证集与跨平台矩阵（2026-12-23）
 
-v1 只支持 DSH **0.3.x**。当前下界为 `0.3.0-rc.2`、已验证上界为 `0.3.0-rc.4`（本机安装并完成真实 profile + 无头浏览器端到端验证的 DSH 版本，见 §40）。历史 0.1/0.2 的 34 版验证记录保留在下文各节，不再纳入支持矩阵；0.3.0-rc.5 及之后的新版本需补验后才扩大承诺。
+v1 只支持 DSH **0.3.x**。当前下界为 `0.3.0-rc.2`、已验证上界为 `0.3.0-rc.5`（rc.4 在本机独立 profile 完成真实端到端验收，见 §40；rc.5 完成 8 项锚点与 host/client 双端类型补验，真实 profile E2E 尚未重跑）。历史 0.1/0.2 的 30 版与 0.3 早期 3 版（alpha.1、rc.1、rc.3；rc.2 仍在现行集）的验证记录保留在下文各节，不再纳入支持矩阵（原历史全集 34 版）；0.3.0-rc.6 及之后的新版本需补验后才扩大承诺。
 
-默认 2 版：`0.3.0-rc.2`、`0.3.0-rc.4`（以 `scripts/verify-dual.sh` 的 `DEFAULT_VERSIONS` 为单一真源，`scripts/check-anchors.mjs` 默认目标与 `.github/workflows/ci.yml` 类型矩阵同步对齐）。每版检查 8 个 `dsh.client.inject` 锚点和 host/client 双端类型；核心隔离冒烟口径为 2 个（rc.4 已用真实 DSH profile + 无头浏览器端到端验收替代旧冒烟脚本，见 §40）。历史全集共 **2 版**锚点/双端类型 + **2 个核心**隔离冒烟；历史 2 版归档（0.1/0.2 的更多版本见 §1–§39 与 docs/archive）。每日上游版本巡检由 `.github/workflows/dsh-version-check.yml` 比对 upstream latest/next 与现行支持集。
+默认 3 版：`0.3.0-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5`（以 `scripts/verify-dual.sh` 的 `DEFAULT_VERSIONS` 为单一真源，`scripts/check-anchors.mjs` 默认目标与 `.github/workflows/ci.yml` 类型矩阵同步对齐）。每版检查 8 个 `dsh.client.inject` 锚点和 host/client 双端类型；3 版均已通过锚点与双端类型。全集共 **3 版**锚点/双端类型；历史归档共 **33 版**（0.1/0.2 的 30 版与 0.3 早期 3 版；原历史全集 34 版，见 §1–§39 与 docs/archive）。隔离核心 runtime 冒烟口径为 3 个，默认跳过（`--legacy-runtime` 可显式跑旧冒烟；旧脚本仍检查已移除的旧状态路由与旧界面、本轮未实跑）；v1 以真实 profile + 无头浏览器 E2E 验收（rc.4 实测，见 §40；rc.5 为锚点 + 双端类型补验）。每日上游版本巡检由 `.github/workflows/dsh-version-check.yml` 比对 upstream latest/next 与现行支持集。
 
 ### 运行时、架构与客户端兼容边界
 
 | 维度 | 支持范围与机制 | 降级与已知边界 |
 | --- | --- | --- |
-| **dsh 宿主版本** | `>=0.3.0-rc.2 <0.4.0-0`（现行 2 版 CI 类型矩阵与锚点守卫：rc.2、rc.4；历史 0.1/0.2 归档） | 不再兼容 0.1/0.2；旧宿主、旧 `settingsScope`、旧 `dsh-client-ui-settings-plugins` 注入不再支持；`<0.4.0-0` 防止未验证 0.4 线预发布被自动放行 |
+| **dsh 宿主版本** | `>=0.3.0-rc.2 <0.4.0-0`（现行 3 版 CI 类型矩阵与锚点守卫：rc.2、rc.4、rc.5；历史 0.1/0.2 归档） | 不再兼容 0.1/0.2；旧宿主、旧 `settingsScope`、旧 `dsh-client-ui-settings-plugins` 注入不再支持；`<0.4.0-0` 防止未验证 0.4 线预发布被自动放行 |
 | **Node.js 运行时** | `^24.22.3 \|\| >=26.13.1`（DSH 0.3.x 的 engines 要求；devShell 用 Node 24.22.3） | 测试直接引用 `.ts`；不使用旧 Node 18/22 运行宿主 |
 | **操作系统与 CPU 架构** | WASM 本地 ASR/VAD/TTS 与原生 `kokoro`（仅显式选择时加载） | KWS 使用 `sherpa-onnx-node`（原生）；不支持时 KWS 报错，快捷键/按住 Ctrl/直接说话仍可用 |
 | **桌面端与浏览器** | DSH 官方桌面端（Electron）、Chrome / Edge、Firefox、Safari 16+（要求安全上下文） | 采集优先 `AudioWorklet`，回退 `ScriptProcessor`；原生 AEC 不生效时用自研 NLMS 与 `interruptMode=hold/off`；后台自动播放受浏览器策略限制 |
@@ -20,10 +20,11 @@ v1 只支持 DSH **0.3.x**。当前下界为 `0.3.0-rc.2`、已验证上界为 `
 在插件目录手工复验：
 
 ```bash
-bash scripts/verify-dual.sh --list          # 当前支持集（0.3.0-rc.2、0.3.0-rc.4）
-bash scripts/ensure-core.sh 0.3.0-rc.2      # 准备指定版本隔离核心
-bash scripts/verify-dual.sh                 # 锚点 + 双端类型 + 隔离冒烟
-bash scripts/typecheck-dual.sh 0.3.0-rc.2 0.3.0-rc.4   # 仅复验 host/client 类型
+bash scripts/verify-dual.sh --list          # 当前支持集（0.3.0-rc.2、0.3.0-rc.4、0.3.0-rc.5）
+bash scripts/ensure-core.sh 0.3.0-rc.5      # 准备指定版本隔离核心（仅旧冒烟需要）
+bash scripts/verify-dual.sh                 # 锚点 + 双端类型（旧隔离冒烟默认跳过）
+bash scripts/verify-dual.sh --legacy-runtime # 显式加跑旧隔离核心冒烟（v1 未实跑）
+bash scripts/typecheck-dual.sh 0.3.0-rc.2 0.3.0-rc.4 0.3.0-rc.5   # 仅复验 host/client 类型
 ```
 
 `HOTLINE_CORE_ROOT` 可指向测试目录；单个自定义入口用 `smoke-runtime.sh <bin.js> <port>`。真实 DeepSeek ASR/TTS、真实麦克风/KWS/Firefox 后台行为为手工验收，见 [执行计划](plan/2026-12-17-hotline-execution.md)。
@@ -1075,6 +1076,6 @@ class AgentDefaultModelConfig extends Service {
 | 隐藏页后台播放/打断（Chromium） | ✅ DSH 页 `hidden=true` 时 `hotline_speak` 仍播放并显示字幕（“后台隐藏页面播放测试，请完整播放结束。”），工具自动收到回执“Finished speaking 19 characters.”；隐藏页播放中经 `/control interrupt` 停止并进入 listening，工具返回正常打断文案 |
 
 - **本轮发现的真实缺陷（已修复并纳入提交）**：① `locale/en.json`/`locale/zh.json` 与两个 `package.json` 的插件描述仍是旧“本地流式识别/Edge 等”文案，Plugins 页显示错误；② 设置卡 TTS 徽标把 DeepSeek 引擎显示成“ASR local · TTS local”，应按引擎显示“DeepSeek cloud TTS / Edge cloud TTS / Third-party cloud TTS / Local TTS”。两处均在本轮修正；`just check` 通过。
-- **未覆盖/未验证**：真实麦克风硬件（本轮用 Chromium 假麦克风文件输入真实 TTS 音频）；Firefox 后台播放/隐藏页（本轮隐藏页播放/打断用 Chromium 验证，Firefox 仅用于首轮 UI 加载与预览）；旧隔离核心冒烟脚本与 Playwright 脚本仍按 v0.x 接口（`/hotline` 等）编写，未纳入 v1 默认门禁，本轮以真实 profile E2E 替代。
-- **矩阵**：现行集 2 版（`0.3.0-rc.2`、`0.3.0-rc.4`）、历史全集 2 版、核心冒烟口径 2 个；CI typecheck 矩阵与 `check-anchors` 默认集同步；每日上游版本巡检 `latest`/`next = 0.3.0-rc.4` 在现行集内。对外「已验证至」更新为 **0.3.0-rc.4**。
+- **未覆盖/未验证**：真实麦克风硬件（本轮用 Chromium 假麦克风文件输入真实 TTS 音频）；Firefox 后台播放/隐藏页（本轮隐藏页播放/打断用 Chromium 验证，Firefox 仅用于首轮 UI 加载与预览）；rc.5 未重跑真实 profile E2E；旧隔离核心冒烟脚本仍检查已移除的旧状态路由与旧界面、本轮未实跑，Playwright 旧脚本未按 v1 更新。
+- **矩阵**：现行集 3 版（`0.3.0-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5`）、历史全集 3 版；rc.4 完成锚点、双 typecheck 与真实 profile E2E；rc.5 完成锚点（8/8）与双 typecheck（cordis 4.2.1），未单跑真实 E2E；隔离核心冒烟口径 3 个，旧脚本未按 v1 更新、未实跑。CI typecheck 矩阵与 `check-anchors` 默认集同步；每日上游版本巡检 `latest = 0.3.0-rc.4`、`next = 0.3.0-rc.5` 均在现行集内。对外「已验证至」更新为 **0.3.0-rc.5**。
 - **兼容声明**：`engines.dsh`/`engines.node` 不变；本轮无版本发布（最新正式版仍为 v0.7.55）。

@@ -7,7 +7,7 @@
 | 类别 | 清单 | 合并门槛 |
 |---|---|---|
 | **开发工具及宿主类型** | `typescript`、`esbuild`、`playwright-core`、`@types/*` 与 `@deepseek-ai/dsh-*` 宿主类型包。Cordis 也有宿主对等依赖声明。 | 核对类型矩阵、单测与全新安装。构建工具升级后检查产物差异。 |
-| **运行时依赖** | `sherpa-onnx@2.0.4`、`sherpa-onnx-node@2.0.4`、`@deepseek-ai/schemastery@3.20.0`（锁文件解析版本）。 | 大版本升级需核对调用接口。原生推理依赖成对验证，覆盖实际模型、安装形态和目标平台。 |
+| **运行时依赖** | `sherpa-onnx@2.0.4`、`sherpa-onnx-node@2.0.4`、`@deepseek-ai/schemastery@3.20.0`、`pinyin-pro@3.29.5`（锁文件解析版本）。 | 大版本升级需核对调用接口。原生推理依赖成对验证，覆盖实际模型、安装形态和目标平台。 |
 | **内联依赖** | `msedge-tts@2.1.1` 打入 `lib/msedge-tts.cjs`，本地包 `@voice-mode/core@0.1.0` 打入插件产物。两者在 `devDependencies` 声明。 | 重建并核对入库产物、随包许可证和变更所涉及的真实服务或共享逻辑回归。 |
 
 ## 重建内联依赖
@@ -49,7 +49,7 @@
 
 ## engines 准入承诺 × 验证矩阵（机械门禁）
 
-v1 只支持 DSH **0.3.x**：`engines.dsh = >=0.3.0-rc.2 <0.4.0-0`，Node `^24.22.3 || >=26.13.1`。当前支持矩阵 2/2/2（`0.3.0-rc.2`、`0.3.0-rc.4`）；历史 0.1/0.2 的验证证据保留在 `docs/compat-contract.md` 与归档中，不再纳入声明区间。宿主准入字段 `engines.dsh`（插件与根 manifest 各一份，内容必须一致）是**对外的版本准入承诺**：它决定哪些宿主会加载本插件。它与验证矩阵之间必须自洽，由 `scripts/check-engines-matrix.mjs`（`npm run check:engines`，已接入 CI 与发版门禁）强制：
+v1 只支持 DSH **0.3.x**：`engines.dsh = >=0.3.0-rc.2 <0.4.0-0`，Node `^24.22.3 || >=26.13.1`。当前支持矩阵 3/3/3（`0.3.0-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5`）；历史 0.1/0.2 的验证证据保留在 `docs/compat-contract.md` 与归档中，不再纳入声明区间。宿主准入字段 `engines.dsh`（插件与根 manifest 各一份，内容必须一致）是**对外的版本准入承诺**：它决定哪些宿主会加载本插件。它与验证矩阵之间必须自洽，由 `scripts/check-engines-matrix.mjs`（`npm run check:engines`，已接入 CI 与发版门禁）强制：
 
 - **R1** 根 manifest 与插件 manifest 的 `engines.dsh` 必须逐字相同；
 - **R2** 区间必须可解析为 `>=LO <HI`；
@@ -59,6 +59,6 @@ v1 只支持 DSH **0.3.x**：`engines.dsh = >=0.3.0-rc.2 <0.4.0-0`，Node `^24.2
 - **R6** 现行集必须是历史全集的子集；
 - **R7**（需 registry）声明区间内**已发布**的每个版本，其小版本线必须在历史全集中出现过，或在脚本的 `DECLARED_UNVERIFIED_LINES` 里登记理由。
 
-v1 收窄后矩阵包含 `0.3.0-rc.2` 与 `0.3.0-rc.4`；上游若把 `latest`/`next` 指向尚未实证的版本（如新的 rc.5+），由每日巡检 workflow 提示补验或收窄。历史 0.2.3 事故记录保留在兼容契约 §31bis/§32。
+v1 收窄后矩阵包含 `0.3.0-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5`；上游若把 `latest`/`next` 指向尚未实证的版本（如新的 rc.6+），由每日巡检 workflow 提示补验或收窄。历史 0.2.3 事故记录保留在兼容契约 §31bis/§32。
 
 **处置口径**：R7 报出未覆盖线时，二选一——补验并入矩阵（推荐），或在 `DECLARED_UNVERIFIED_LINES` 登记并写清理由/补验路径。v1 的登记表为空。
