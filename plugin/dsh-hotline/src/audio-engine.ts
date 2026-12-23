@@ -18,6 +18,24 @@ export interface PlayFrame {
   audio: Uint8Array<ArrayBuffer>
   /** 音频 MIME（audio/mpeg = Edge；audio/wav = 本地 VITS/Kokoro；降级 <audio> 路径用）。 */
   mime?: string
+  /** 播放完成/失败回调（可选；真实播完或播放失败时恰好调用一次；skip/close 不调用）。 */
+  onEnded?: (err?: Error) => void
+  /** utterance 元数据（可选；客户端据 playbackId/sentenceId 回执给 host）。 */
+  playbackId?: string
+  /** host 帧的全局句号（与 PlayFrame.seq 通常相同；回执用它关联 sentenceId）。 */
+  sentenceId?: number
+  sentenceIndex?: number
+  sentenceCount?: number
+  kind?: 'auto' | 'tool'
+  targetTabId?: string
+}
+
+/** 待播项：帧 + 结束回调是否已触发（保证 onEnded 至多一次）。 */
+interface PlayItem {
+  frame: PlayFrame
+  ended: boolean
+  /** Web Audio 调度结束时刻（context.currentTime 坐标）；按 playbackId 取消时用于重算 nextEndAt。 */
+  scheduledEndAt?: number
 }
 
 /** 播放引擎写入 UI 的字段子集（与 client.tsx 的 VoiceUiState 对应字段结构兼容）。 */
@@ -37,6 +55,8 @@ export type AudioDebugLog = (event: string, fields?: Record<string, unknown>) =>
 export interface AudioEngine {
   push(frame: PlayFrame): void
   skip(): void
+  /** 只清理某个 utterance（playbackId）的待播与在播帧；其它 utterance 继续播放（audio-stop 带 playbackId）。 */
+  skipPlayback(playbackId: string): void
   /** 手势栈内预热 AudioContext（Safari 非手势栈新建会 suspended 静默）。 */
   warm(): void
   /** P3-3：恢复 TTS 增益（≥30ms 斜坡，无爆音；打断后调用）。 */
@@ -73,7 +93,7 @@ export function createAudioEngine(
   log?: AudioDebugLog,
 ): AudioEngine {
   // --- 待播放：串行解码，decode 完成即调度（句序天然保持）。 ---
-  const pending: PlayFrame[] = []
+  const pending: PlayItem[] = []
   // <audio> 降级路径（decodeAudioData 失败后整段使用，逻辑与原引擎一致）。
   const fallbackAudio = new Audio()
   let fallback = false
@@ -100,11 +120,29 @@ export function createAudioEngine(
   let levelBuf: Float32Array<ArrayBuffer> | null = null
   /** 上一句的调度结束时刻（context.currentTime 对齐；无缝衔接基准）。 */
   let nextEndAt = 0
-  /** 当前已 start 的源（skip 时全部 stop）。 */
-  const activeSrcs = new Set<AudioBufferSourceNode>()
+  /** 当前已 start 的源 → 待播项（skip 时全部 stop；onended 时据此收尾 onEnded）。 */
+  const activeSrcs = new Map<AudioBufferSourceNode, PlayItem>()
   let decoding = false
-  /** 字幕队列：随真实起播推进（多句连播时字幕不能领先音频一整句）。 */
-  const captionQueue: string[] = []
+  /** 字幕队列：随真实起播推进（多句连播时字幕不能领先音频一整句）。带 playbackId 以支持按 utterance 取消。 */
+  const captionQueue: Array<{ text: string; playbackId?: string }> = []
+  /** <audio> 降级路径当前在播项（按 playbackId 取消时判断是否要停当前句）。 */
+  let fallbackItem: PlayItem | null = null
+
+  /**
+   * 结束回调（onEnded）唯一出口：保证每帧至多一次；skip/close 丢弃的帧不调用。
+   * 回调自身抛错不得影响播放推进。
+   */
+  const finishItem = (item: PlayItem, err?: Error): void => {
+    if (item.ended) return
+    item.ended = true
+    const cb = item.frame.onEnded
+    if (!cb) return
+    try {
+      cb(err)
+    } catch {
+      // 回调错误不影响播放/后续句
+    }
+  }
 
   const warm = (): void => {
     if (closed) return
@@ -205,14 +243,17 @@ export function createAudioEngine(
 
   const playFallback = (): void => {
     if (closed) return
-    const frame = pending.shift() ?? null
-    if (!frame) {
+    const item = pending.shift() ?? null
+    if (!item) {
+      fallbackItem = null
       revokeFallbackUrl()
       fallbackBusy = false
       setUi({ playing: false, playingCaption: null })
       onAllPlayed?.()
       return
     }
+    const frame = item.frame
+    fallbackItem = item
     fallbackBusy = true
     const myGen = ++fallbackGen
     revokeFallbackUrl()
@@ -225,8 +266,11 @@ export function createAudioEngine(
     activeFallbackUrl = url
     fallbackAudio.src = url
     // I-4 + I16：非粘滞降级只负责这一句——播完释放 URL 并回调 onAllPlayed，有待播帧则回到 Web Audio 路径。
+    let finished = false
     const next = (): void => {
-      if (myGen !== fallbackGen) return
+      if (myGen !== fallbackGen || finished) return
+      finished = true
+      if (fallbackItem === item) fallbackItem = null
       clearFallbackGuard()
       revokeFallbackUrl()
       fallbackBusy = false
@@ -238,8 +282,13 @@ export function createAudioEngine(
         }
       } else playFallback()
     }
-    fallbackAudio.onended = next
-    fallbackAudio.onerror = next
+    // 播放结束/失败只回调一次 onEnded：自然播完无参数；error / play 拒绝 / 卡死兜底带 Error。
+    const finish = (err?: Error): void => {
+      finishItem(item, err)
+      next()
+    }
+    fallbackAudio.onended = () => finish()
+    fallbackAudio.onerror = () => finish(new Error('audio playback failed'))
     fallbackAudio.onplaying = () => {
       try {
         onPlayed?.()
@@ -266,11 +315,11 @@ export function createAudioEngine(
     // Issue #78 审计补强：<audio> 元素在某些环境（媒体解码器挂死、系统音频服务卡住）
     // 既不派发 ended 也不派发 error —— fallbackBusy 永久为真，pending 从此不再推进，
     // 真机表现为「某一轮之后朗读再也不响」。按元数据时长 + 宽限推进一次，避免永久卡死。
-    armFallbackStallGuard(myGen, next)
+    armFallbackStallGuard(myGen, () => finish(new Error('audio playback stalled')))
     void fallbackAudio.play().catch((err) => {
-      // I16：skip() 触发的 AbortError 或过期代际不得重入 playFallback；真失败走 next() 释放 URL 再继续。
+      // I16：skip() 触发的 AbortError 或过期代际不得重入 playFallback；真失败按播放失败收尾再继续。
       if (myGen !== fallbackGen || (err as { name?: string })?.name === 'AbortError') return
-      next()
+      finish(err instanceof Error ? err : new Error('audio play rejected'))
     })
   }
 
@@ -281,19 +330,21 @@ export function createAudioEngine(
     void (async () => {
       try {
         while (pending.length > 0) {
-          const frame = pending[0]
+          const item = pending[0]
+          const frame = item.frame
           // decodeAudioData 会 transfer 掉传入 buffer；传拷贝以保留原字节供降级路径用。
           const buf = await ctx!.decodeAudioData(frame.audio.buffer.slice(0))
           decodeFailStreak = 0
           // skip/打断防护（Q2 真静音）：解码期间框架被清空则放弃播放。
-          if (pending.length === 0 || pending[0] !== frame) return
+          if (pending.length === 0 || pending[0] !== item) return
           pending.shift()
           const t0 = ctx!.currentTime
           const at = Math.max(t0 + 0.02, nextEndAt)
           const src = ctx!.createBufferSource()
           src.buffer = buf
           src.connect(duckGain!)
-          activeSrcs.add(src)
+          item.scheduledEndAt = at + buf.duration
+          activeSrcs.set(src, item)
           src.onended = () => {
             activeSrcs.delete(src)
             // 字幕随真实起播推进：本句播完才切下一句（调度时刻不写，否则领先一整句）。
@@ -303,8 +354,10 @@ export function createAudioEngine(
               setUi({ playing: false, playingCaption: null })
               onAllPlayed?.()
             } else if (captionQueue.length > 0) {
-              setUi({ playingCaption: captionQueue[0] })
+              setUi({ playingCaption: captionQueue[0]?.text ?? null })
             }
+            // 真实自然播完：onEnded()（无错误）恰好一次；skip/close 已摘除 onended 不会走到这里。
+            finishItem(item)
           }
           src.start(at)
           nextEndAt = at + buf.duration
@@ -328,21 +381,23 @@ export function createAudioEngine(
             // 埋点失败不影响播放
           }
           // 字幕按真实起播推进：这里只登记（切句在 onended 里做），否则多句连播领先一整句。
-          captionQueue.push(frame.text)
-          setUi({ playing: true, playingCaption: captionQueue[0], ttsNotice: null })
+          captionQueue.push({ text: frame.text, ...(frame.playbackId !== undefined ? { playbackId: frame.playbackId } : {}) })
+          setUi({ playing: true, playingCaption: captionQueue[0]?.text ?? null, ttsNotice: null })
           // fixture 录制：主路径（Web Audio）的句边界。此前只接了 <audio> 降级路径，
           // 实测两次真机录制的 tts-sentence 标注全为空——就是漏在这里。
           fixtureRecorder.mark('tts-sentence', frame.text)
         }
       } catch {
         // 解码失败：先摘除 onended 再停掉 Web Audio 在途源（防迟到 onended 误清 UI/captionQueue），整段降级（保句序）。
-        for (const src of activeSrcs) {
+        for (const [src, activeItem] of activeSrcs) {
           src.onended = null
           try {
             src.stop()
           } catch {
             // ignore
           }
+          // 被解码失败连带中止的已调度句并非正常播完：按失败回调一次（未 skip/close 场景）。
+          finishItem(activeItem, new Error('audio decode failed'))
         }
         activeSrcs.clear()
         captionQueue.length = 0
@@ -365,16 +420,18 @@ export function createAudioEngine(
       // 不朗读」。每次入队先尝试 resume（用户已与页面交互过，粘性激活下可即时生效）。
       warm()
       if (fallback || !ctx) {
-        pending.push(frame)
+        pending.push({ frame, ended: false })
         // 已在播则等 onended/onerror 链续播（与原引擎 paused 守卫同语义）。
         if (fallbackAudio.paused && !fallbackBusy) playFallback()
         return
       }
-      pending.push(frame)
+      pending.push({ frame, ended: false })
       drainPending()
     },
     skip() {
+      // skip 是用户打断/硬停：清空队列并停源，不触发任何 onEnded（成功或失败都不算真实播完）。
       pending.length = 0
+      fallbackItem = null
       fallbackGen++
       clearFallbackGuard()
       fallbackBusy = false
@@ -384,7 +441,7 @@ export function createAudioEngine(
       fallbackAudio.onerror = null
       fallbackAudio.onplaying = null
       fallbackAudio.pause()
-      for (const src of activeSrcs) {
+      for (const src of activeSrcs.keys()) {
         src.onended = null
         try {
           src.stop()
@@ -395,6 +452,69 @@ export function createAudioEngine(
       activeSrcs.clear()
       captionQueue.length = 0
       setUi({ playing: false, playingCaption: null })
+    },
+    skipPlayback(playbackId) {
+      // 仅取消该 playbackId 的待播/在播帧，不触发 onEnded（与 skip 同语义：取消不算播完/失败）；
+      // 其它 utterance（如全局串行队列里已开始播放的上一段）继续播放。
+      if (closed || typeof playbackId !== 'string' || playbackId.length === 0) return
+      for (let i = pending.length - 1; i >= 0; i--) {
+        if (pending[i].frame.playbackId === playbackId) pending.splice(i, 1)
+      }
+      let removedActive = false
+      for (const [src, item] of [...activeSrcs]) {
+        if (item.frame.playbackId !== playbackId) continue
+        src.onended = null
+        try {
+          src.stop()
+        } catch {
+          // ignore
+        }
+        activeSrcs.delete(src)
+        item.ended = true
+        removedActive = true
+      }
+      if (removedActive) {
+        for (let i = captionQueue.length - 1; i >= 0; i--) {
+          if (captionQueue[i].playbackId === playbackId) captionQueue.splice(i, 1)
+        }
+        // 重算调度基准；若只剩移除前的更早句，按剩余在播源的结束时刻续排。
+        let endAt = ctx ? ctx.currentTime : 0
+        for (const item of activeSrcs.values()) {
+          if (typeof item.scheduledEndAt === 'number') endAt = Math.max(endAt, item.scheduledEndAt)
+        }
+        nextEndAt = endAt
+        if (activeSrcs.size === 0 && pending.length === 0) {
+          setUi({ playing: false, playingCaption: null })
+          onAllPlayed?.()
+        } else if (captionQueue.length > 0) {
+          setUi({ playing: true, playingCaption: captionQueue[0]?.text ?? null })
+        }
+      }
+      // 降级 <audio> 当前正在播的就是该 utterance：停掉并推进剩余队列。
+      if (fallbackItem !== null && fallbackItem.frame.playbackId === playbackId) {
+        fallbackGen++
+        clearFallbackGuard()
+        fallbackBusy = false
+        revokeFallbackUrl()
+        fallbackAudio.onended = null
+        fallbackAudio.onerror = null
+        fallbackAudio.onplaying = null
+        try {
+          fallbackAudio.pause()
+        } catch {
+          // ignore
+        }
+        fallbackItem = null
+        if (pending.length > 0) {
+          if (!fallback && ctx) drainPending()
+          else void playFallback()
+        } else {
+          setUi({ playing: false, playingCaption: null })
+          onAllPlayed?.()
+        }
+      } else if (pending.length > 0 && !decoding && !fallbackBusy && !fallback && ctx) {
+        drainPending()
+      }
     },
     warm,
     /** Issue #78：停掉挂起兜底重试（skip/dispose 时调用，避免卸载后仍在 resume）。 */
@@ -422,9 +542,10 @@ export function createAudioEngine(
       clearFallbackGuard()
       fallbackGen++
       fallbackBusy = false
+      fallbackItem = null
       pending.length = 0
       captionQueue.length = 0
-      for (const src of activeSrcs) {
+      for (const src of activeSrcs.keys()) {
         src.onended = null
         try {
           src.stop()

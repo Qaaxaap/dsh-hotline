@@ -6,6 +6,8 @@
  *  - 已存在的本地文件在首次加载时同样校验，不匹配即删除重下；
  *  - 下载目标 host 白名单（huggingface.co / hf-mirror.com），重定向跳转到
  *    白名单之外的域名一律拒绝；自定义镜像需显式 allowCustomModelHost；
+ *    已核验的固定来源（ModelScope KWS 模型）走显式 hosts 链，其 CDN 子域
+ *    （cdn-lfs-*.modelscope.cn）在重定向白名单内，但不放宽用户可配 modelHost；
  *  - 校验失败（篡改/损坏）跨全部上游重试后仍然失败时，fail-loud 上报。
  */
 import { createHash } from 'node:crypto'
@@ -38,6 +40,12 @@ export interface EnsureModelOptions {
   spec: ModelFileSpec
   /** 设置/配置指定的模型源（'' = 默认源）。 */
   primaryHost: string
+  /**
+   * 显式上游链（覆盖默认 primaryHost + HOST_PRIMARY + HOST_FALLBACK 回退链）。
+   * 固定来源模型（如 ModelScope KWS）的 resolve 路径与 HF 不同，不能回退到 HF 源；
+   * 条目同样受 redirectHostAllowed 白名单约束，留空/缺省则沿用默认 HF 回退链。
+   */
+  hosts?: readonly string[]
   /** 是否允许白名单之外的模型源（默认关）。 */
   allowCustomHost: boolean
   broadcast: (event: string, payload: unknown) => void
@@ -68,7 +76,8 @@ export function validateModelHost(raw: string, allowCustomHost: boolean): string
 }
 
 /** 响应最终 URL 的域名是否在允许范围内（防重定向逃逸白名单）。
- *  允许官方源与其子域（LFS 会重定向到 us.aws.cdn.hf.co / cdn-lfs.huggingface.co 等）。 */
+ *  允许官方源与其子域（LFS 会重定向到 us.aws.cdn.hf.co / cdn-lfs.huggingface.co 等）；
+ *  ModelScope 的 resolve 会 302 到 cdn-lfs-*.modelscope.cn，也属固定白名单（KWS 模型）。 */
 export function redirectHostAllowed(finalUrl: string, allowCustomHost: boolean): boolean {
   try {
     const u = new URL(finalUrl)
@@ -81,7 +90,9 @@ export function redirectHostAllowed(finalUrl: string, allowCustomHost: boolean):
       hostname === 'hf.co' ||
       hostname.endsWith('.hf.co') ||
       hostname === 'hf-mirror.com' ||
-      hostname.endsWith('.hf-mirror.com')
+      hostname.endsWith('.hf-mirror.com') ||
+      hostname === 'modelscope.cn' ||
+      hostname.endsWith('.modelscope.cn')
     )
   } catch {
     return false
@@ -246,7 +257,8 @@ export async function ensureModelFile(opts: EnsureModelOptions): Promise<boolean
     recursive: true,
   }).catch(() => undefined)
 
-  const hosts = [...new Set([primaryHost, HOST_PRIMARY, HOST_FALLBACK].filter(Boolean))]
+  const explicitHosts = (opts.hosts ?? []).filter(Boolean)
+  const hosts = [...new Set((explicitHosts.length > 0 ? explicitHosts : [primaryHost, HOST_PRIMARY, HOST_FALLBACK]).filter(Boolean))]
   let lastError = 'no upstream reachable'
   for (const host of hosts) {
     if (opts.signal?.aborted) break // I-2：已取消（dispose）不再尝试后续上游

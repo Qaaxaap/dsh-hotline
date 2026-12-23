@@ -530,3 +530,65 @@ test('<audio> 卡死兜底：到期推进并经注入 log 上报 tts-fallback-st
     restore()
   }
 })
+
+test('skipPlayback：只取消指定 utterance（playbackId），正在播放的其它 utterance 继续并回收调度基准', async () => {
+  resetFakes()
+  const restore = installEnv({ AudioContext: FakeCtx })
+  try {
+    const patches = []
+    let allPlayed = 0
+    const engine = createAudioEngine(
+      (patch) => patches.push(patch),
+      undefined,
+      undefined,
+      () => {
+        allPlayed += 1
+      },
+    )
+    const pf = (text, playbackId) => ({ ...frame(text), playbackId })
+
+    // A 与 B 同时排队并调度：A 在播（0.02s），B 接在 1.02s
+    engine.push(pf('A', 'pb-a'))
+    engine.push(pf('B', 'pb-b'))
+    await flush()
+    assert.equal(FakeSrc.instances.length, 2)
+    const [srcA, srcB] = FakeSrc.instances
+
+    // 只取消 B：B 被停且不触发 onEnded，A 继续播放
+    engine.skipPlayback('pb-b')
+    assert.equal(srcB.stopCalls, 1)
+    assert.equal(srcB.onended, null)
+    assert.equal(srcA.stopCalls, 0, '其它 utterance 不得被停')
+    assert.equal(allPlayed, 0, 'A 未播完不得触发 onAllPlayed')
+    assert.equal(patches.at(-1).playing, true)
+    assert.equal(patches.at(-1).playingCaption, 'A')
+
+    // 新帧按“剩余的 A 结束时刻”续排，而不是已取消 B 的 2.02s
+    engine.push(pf('C', 'pb-c'))
+    await flush()
+    assert.equal(FakeSrc.instances.length, 3)
+    const srcC = FakeSrc.instances[2]
+    assert.ok(Math.abs(srcC.startAt - 1.02) < 1e-9, `C 应接在 A 结束 1.02s，实际 ${srcC.startAt}`)
+
+    srcA.end()
+    assert.equal(patches.at(-1).playingCaption, 'C')
+    assert.equal(allPlayed, 0)
+    srcC.end()
+    assert.deepEqual(patches.at(-1), { playing: false, playingCaption: null })
+    assert.equal(allPlayed, 1)
+
+    // 待播阶段的取消：还没解码的 B2 直接移除，不产生源
+    engine.push(pf('D', 'pb-d'))
+    await flush()
+    const before = FakeSrc.instances.length
+    engine.push(pf('B2', 'pb-b2'))
+    engine.skipPlayback('pb-b2')
+    await flush()
+    assert.equal(FakeSrc.instances.length, before, '待播 B2 被取消后不得再调度')
+    FakeSrc.instances.at(-1).end()
+    assert.equal(allPlayed, 2)
+    engine.close()
+  } finally {
+    restore()
+  }
+})

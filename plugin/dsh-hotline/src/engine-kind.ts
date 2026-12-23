@@ -39,8 +39,8 @@ const ENGINE_SPECS = [
   { kind: 'edge', coreKind: null, enabled: true, cloud: true, thirdParty: false, bilingualSample: false },
   { kind: 'openai', coreKind: 'openai-compat', enabled: true },
   { kind: 'mimo', coreKind: 'mimo', enabled: true },
-  // 预留：DeepSeek 官方云端 TTS（计划接入）。分类先登记，enabled 翻 true 前不影响任何清单。
-  { kind: 'deepseek', coreKind: null, enabled: false, cloud: true, thirdParty: false, bilingualSample: true },
+  // DeepSeek 官方云端 TTS（v1 默认引擎；鉴权与音色跟随 DSH 的 textToSpeech 服务）。
+  { kind: 'deepseek', coreKind: null, enabled: true, cloud: true, thirdParty: false, bilingualSample: true },
 ] as const satisfies readonly TtsEngineSpec[]
 
 type EngineSpec = (typeof ENGINE_SPECS)[number]
@@ -48,7 +48,7 @@ type EnabledSpec = Extract<EngineSpec, { enabled: true }>
 
 /** 已启用的引擎种类（设置 schema / UI 下拉 / 运行时判别共用）。 */
 export type TtsEngineKind = EnabledSpec['kind']
-/** 已登记但尚未启用的预留引擎（目前只有 deepseek）。 */
+/** 已登记但尚未启用的预留引擎（当前为空）。 */
 export type ReservedTtsEngineKind = Exclude<EngineSpec['kind'], TtsEngineKind>
 
 const ACTIVE_SPECS = ENGINE_SPECS.filter((s): s is EnabledSpec => s.enabled)
@@ -59,7 +59,7 @@ export const TTS_ENGINE_KINDS: readonly TtsEngineKind[] = ACTIVE_SPECS.map((s) =
 export const CLOUD_ENGINE_KINDS: readonly TtsEngineKind[] = ACTIVE_SPECS.filter(isCloudSpec).map((s) => s.kind)
 export const LOCAL_ENGINE_KINDS: readonly TtsEngineKind[] = ACTIVE_SPECS.filter(isLocalSpec).map((s) => s.kind)
 
-/** 已登记但未启用的引擎（deepseek）；接入完成后从该列表消失并进入 TTS_ENGINE_KINDS。 */
+/** 已登记但未启用的引擎（当前为空）。 */
 export const RESERVED_TTS_ENGINE_KINDS: readonly ReservedTtsEngineKind[] = ENGINE_SPECS.filter((s) => !s.enabled).map(
   (s) => s.kind as ReservedTtsEngineKind,
 )

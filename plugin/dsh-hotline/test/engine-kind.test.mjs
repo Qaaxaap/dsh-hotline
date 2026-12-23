@@ -84,7 +84,7 @@ t('云端/本地/第三方 三分类互斥且覆盖全部引擎', () => {
 t('试听例句双语判据：kokoro/openai/mimo 双语，edge/vits 不是', () => {
   // 回归背景：曾把 edge 当普通云端 → 英文音色被塞中文例句（i18n-protocol 测试抓到）
   for (const k of TTS_ENGINE_KINDS) {
-    const expected = k === 'kokoro' || k === 'openai' || k === 'mimo'
+    const expected = k === 'kokoro' || k === 'openai' || k === 'mimo' || k === 'deepseek'
     assert.equal(usesBilingualSample(k), expected, `${k} 的双语判据不符`)
   }
   assert.equal(usesBilingualSample('unknown'), false)
@@ -94,14 +94,14 @@ t('asTtsEngineKind 覆盖全部合法值（不做静默改写）', () => {
   for (const k of TTS_ENGINE_KINDS) assert.equal(asTtsEngineKind(k), k)
 })
 
-t('表驱动预留：deepseek 已登记分类但未启用（不进入清单；启用前 asTtsEngineKind 回落 vits）', () => {
-  assert.deepEqual([...RESERVED_TTS_ENGINE_KINDS], ['deepseek'])
-  assert.equal(TTS_ENGINE_KINDS.includes('deepseek'), false, 'deepseek 尚未实现，不得进入已启用清单')
-  assert.equal(asTtsEngineKind('deepseek'), 'vits', '未启用的预留引擎按未知值回落 vits')
-  assert.equal(isCloudEngine('deepseek'), true, 'deepseek 预留为官方云端引擎')
+t('deepseek 已启用为官方云端引擎，不再占用预留位', () => {
+  assert.deepEqual([...RESERVED_TTS_ENGINE_KINDS], [])
+  assert.equal(TTS_ENGINE_KINDS.includes('deepseek'), true, 'deepseek 必须进入已启用清单')
+  assert.equal(asTtsEngineKind('deepseek'), 'deepseek')
+  assert.equal(isCloudEngine('deepseek'), true, 'deepseek 为官方云端引擎')
   assert.equal(isLocalEngine('deepseek'), false)
   assert.equal(isThirdPartyEngine('deepseek'), false, 'DeepSeek 官方通道不算第三方托管')
-  assert.equal(usesBilingualSample('deepseek'), true, '预留试听双语判据（接 DeepSeek TTS 时按实际语言能力复核）')
+  assert.equal(usesBilingualSample('deepseek'), true, 'DeepSeek 试听例句为中英双语')
   assert.equal(isCloudEngine('unknown'), false)
   assert.equal(usesBilingualSample('unknown'), false)
 })

@@ -20,6 +20,19 @@ import type { TtsEngineKind } from './engine-kind.ts'
 export interface TtsEngine {
   /** 产出音频的 MIME（audio/mpeg = Edge；audio/wav = 本地 VITS/Kokoro）。 */
   readonly mime: string
+  /**
+   * 是否允许自动重试「已提交但失败」的合成请求。缺省 true。
+   *
+   * 按字符计费的云端引擎（DeepSeek TTS）声明 false：一次提交失败即失败，
+   * 不 sleep、不重试，避免重复计费。队列只认 `retryable === false` 这一明确声明；
+   * 未声明或为 true 时沿用旧的最多 3 次重试与 400/800ms 退避。
+   */
+  readonly retryable?: boolean
+  /**
+   * 单句最大合成尝试次数（含首次提交）。可选；`retryable === false` 优先固定为 1，
+   * 否则合法正整数覆盖默认值 3。仅供兼容只提供 maxAttempts 的引擎实现。
+   */
+  readonly maxAttempts?: number
   /** 热更新音色/语速（设置变更即时生效）。 */
   updateVoice(voice: string, rate?: number): void
   /** 合成一段文本为音频字节；失败抛错（上层退避重试）。 */
@@ -88,6 +101,16 @@ export interface TtsChunkFrame {
   sessionId: string
   /** 句序号（句级不变；客户端按句拼帧）。 */
   sentenceId: number
+  /** utterance 标识（playbackId）：客户端播放回执按它 + sentenceId 关联工具调用。 */
+  playbackId?: string
+  /** 句在 utterance 内的序号（0 起；与全局单调的 sentenceId 不同）。 */
+  sentenceIndex?: number
+  /** utterance 总句数（客户端可据此判断回执是否收齐）。 */
+  sentenceCount?: number
+  /** 朗读来源：auto = 自动朗读，tool = hotline_speak 工具。 */
+  kind?: 'auto' | 'tool'
+  /** 播放目标页（由 host 决定，队列只透传）。 */
+  targetTabId?: string
   /** chunk 序号（句内递增；单 chunk 场景恒为 0）。 */
   chunkId: number
   /** true = 本句最后一个 chunk，此后客户端拼帧完成可起播。 */
@@ -101,6 +124,80 @@ export interface TtsChunkFrame {
 }
 
 export type FrameListener = (frame: TtsChunkFrame) => void
+
+/** enqueue 的可选元数据；缺省保持旧行为（帧不含扩展字段）。 */
+export interface TtsEnqueueMeta {
+  /** utterance 标识；同一 utterance 的句子共用。 */
+  playbackId?: string
+  /** 句在 utterance 内的序号（0 起）；登记过 utterance 且缺省时由队列按入队顺序补。 */
+  sentenceIndex?: number
+  /** utterance 总句数；缺省取登记值。 */
+  sentenceCount?: number
+  kind?: 'auto' | 'tool'
+  targetTabId?: string
+}
+
+/** utterance 合成完成（全部句已下发或按空音频丢弃；不含播放回执）。 */
+export interface UtteranceComplete {
+  playbackId: string
+  sessionId?: string
+  sentenceCount: number
+  /** 成功下发 final 帧的句数（客户端应会为这些句回执）。 */
+  broadcast: number
+  /** 空音频整句丢弃的句数（无帧、无需回执）。 */
+  dropped: number
+}
+
+/** utterance 合成失败（首句重试耗尽/不可重试引擎一次失败）。 */
+export interface UtteranceFailure {
+  playbackId: string
+  sessionId: string
+  sentenceIndex?: number
+  text: string
+  /** 原始异常（引擎抛出的对象）。 */
+  error: unknown
+  /** 已脱敏的错误描述。 */
+  message: string
+  /** 引擎异常自带的稳定错误码（若存在字符串 `code`）。 */
+  code?: string
+  /** 实际尝试次数（不可重试引擎为 1）。 */
+  attempts: number
+}
+
+/** utterance 被取消（stop/cancel/cancelPlayback/setEngine/close 等队列级取消）。 */
+export interface UtteranceCancellation {
+  playbackId: string
+  sessionId: string
+  reason: string
+}
+
+/** utterance 登记：总句数与完成/失败/取消回调。 */
+export interface UtteranceRegistration {
+  playbackId: string
+  sentenceCount: number
+  sessionId?: string
+  kind?: 'auto' | 'tool'
+  targetTabId?: string
+  onComplete?: (result: UtteranceComplete) => void
+  onFailed?: (failure: UtteranceFailure) => void
+  onCancelled?: (info: UtteranceCancellation) => void
+}
+
+export interface TtsQueueOptions {
+  engine: TtsEngine
+  onError?: (sessionId: string) => void
+  onSkip?: (sessionId: string, text: string, streak: number) => void
+  onRetry?: (sessionId: string, attempt: number, maxAttempts: number) => void
+  onIdle?: (sessionId: string) => void
+  /** R15：置 true 后 onIdle 只在 host 确认回合结束（noteTurnEnd）后发出；synthBudgetMs 限制单句总重试耗时。 */
+  awaitTurnEnd?: boolean
+  synthBudgetMs?: number
+  /**
+   * 全局串行模式：所有会话的句子共用一个 FIFO 队列、一次只合成/下发一句；
+   * 帧仍携带真实 sessionId。缺省 false = 旧行为（每会话独立队列，会话间可并发）。
+   */
+  global?: boolean
+}
 
 const MP3_MAGIC = 0xff
 
@@ -287,11 +384,23 @@ export async function listEdgeVoices(force = false): Promise<Array<{ ShortName: 
 interface QueuedSentence {
   text: string
   epoch: number
+  /** 真实会话 id（全局模式下同一队列混排多会话；默认模式恒等于队列键）。 */
+  sessionId: string
+  /** 解析后的 utterance 关联（入队时按 meta/登记计算；帧与回调共用）。 */
+  playbackId?: string
+  sentenceIndex?: number
+  sentenceCount?: number
+  kind?: 'auto' | 'tool'
+  targetTabId?: string
+  /** 单句级取消：只作废这一句（cancelPlayback / 全局模式按会话 cancel），不影响同队列其他句。 */
+  cancelled?: boolean
 }
 
 interface SessionQueue {
   pending: QueuedSentence[]
   busy: boolean
+  /** 当前在途句（合成中；供按会话/按 playbackId 取消时精确定位）。 */
+  active?: QueuedSentence
   /** I8：退避冷却中的重启计时器（非 undefined 表示处于退避窗，新 enqueue 不得绕过立即起泵）。 */
   backoffTimer?: ReturnType<typeof setTimeout>
   /** cancel() 时提升；携带旧 epoch 的句子被丢弃。 */
@@ -302,6 +411,46 @@ interface SessionQueue {
   failStreak: number
   /** 错误退避毫秒（成功后清零）。 */
   backoff: number
+}
+
+/** 已登记 utterance 的进行中状态（完成/失败/取消各至多触发一次）。 */
+interface UtteranceState {
+  playbackId: string
+  sessionId?: string
+  sentenceCount: number
+  kind?: 'auto' | 'tool'
+  targetTabId?: string
+  /** 下一条未指定 sentenceIndex 的句子自动分配的序号。 */
+  nextIndex: number
+  /** 已记账的句序号集合（广播成功或空音频丢弃）；防重复入账。 */
+  done: Set<number>
+  broadcast: number
+  dropped: number
+  onComplete?: (result: UtteranceComplete) => void
+  onFailed?: (failure: UtteranceFailure) => void
+  onCancelled?: (info: UtteranceCancellation) => void
+}
+
+/** 全局串行队列在 queues 表中的保留键（不会与会话 id 冲突）。 */
+const GLOBAL_QUEUE_KEY = '\u0000global'
+/** 旧默认重试次数（引擎未声明 retryable/maxAttempts 时）。 */
+const DEFAULT_MAX_SYNTH_ATTEMPTS = 3
+
+/** 解析引擎的单句最大尝试次数：`retryable === false` > `maxAttempts` > 旧默认 3。 */
+function resolveMaxAttempts(engine: TtsEngine): number {
+  if (engine.retryable === false) return 1
+  const n = engine.maxAttempts
+  if (typeof n === 'number' && Number.isFinite(n) && n >= 1) return Math.floor(n)
+  return DEFAULT_MAX_SYNTH_ATTEMPTS
+}
+
+/** 从引擎异常里取稳定错误码（只认字符串 `code` 字段）。 */
+function errorCodeOf(error: unknown): string | undefined {
+  if (error && typeof error === 'object') {
+    const code = (error as { code?: unknown }).code
+    if (typeof code === 'string' && code.length > 0) return code
+  }
+  return undefined
 }
 
 export class TtsQueue {
@@ -323,6 +472,10 @@ export class TtsQueue {
    * 任何一句都大的句号（全局单调在会话上的投影必然严格递增）。
    */
   private readonly queues = new Map<string, SessionQueue>()
+  /** 全局串行模式（缺省 false = 旧每会话独立队列）。 */
+  private readonly global: boolean
+  /** utterance 登记表（仅登记过的 utterance 触发完成/失败/取消回调）。 */
+  private readonly utterances = new Map<string, UtteranceState>()
   /**
    * 句序号发号器（**全局**，非每会话）。
    *
@@ -421,20 +574,13 @@ export class TtsQueue {
     })
   }
 
-  constructor(options: {
-    engine: TtsEngine
-    onError?: (sessionId: string) => void
-    onSkip?: (sessionId: string, text: string, streak: number) => void
-    onRetry?: (sessionId: string, attempt: number, maxAttempts: number) => void
-    onIdle?: (sessionId: string) => void
-    /** R15：置 true 后 onIdle 只在 host 确认回合结束（noteTurnEnd）后发出；synthBudgetMs 限制单句总重试耗时。 */
-    awaitTurnEnd?: boolean; synthBudgetMs?: number
-  }) {
+  constructor(options: TtsQueueOptions) {
     this.engine = options.engine
     this.onError = options.onError
     this.onSkip = options.onSkip; this.onRetry = options.onRetry; this.synthBudgetMs = options.synthBudgetMs ?? 6000
     this.onIdle = options.onIdle
     this.awaitTurnEnd = options.awaitTurnEnd === true
+    this.global = options.global === true
   }
 
   /**
@@ -449,7 +595,8 @@ export class TtsQueue {
   noteTurnEnd(sessionId: string): void {
     if (this.closed) return // I-1 同构：close 后不得再对外发信号
     this.openTurns.delete(sessionId)
-    if (this.isIdle(sessionId)) this.queues.delete(sessionId)
+    if (!this.global && this.isIdle(sessionId)) this.queues.delete(sessionId)
+    if (this.global) this.retireGlobalIfIdle()
     if (!this.awaitTurnEnd || !this.isIdle(sessionId)) return // 仍有在途/积压：排空时由 pump finally 发
     try {
       this.onIdle?.(sessionId)
@@ -460,8 +607,26 @@ export class TtsQueue {
 
   /** 该会话当前无在途合成、无积压（未建队列也算空闲）。 */
   isIdle(sessionId: string): boolean {
+    if (this.global) return !this.hasWorkForSession(sessionId)
     const q = this.queues.get(sessionId)
     return !q || (!q.busy && q.pending.length === 0)
+  }
+
+  /** 全局模式下某会话是否仍有在途或积压句。 */
+  private hasWorkForSession(sessionId: string): boolean {
+    const q = this.queues.get(GLOBAL_QUEUE_KEY)
+    if (!q) return false
+    if (q.active && q.active.sessionId === sessionId && !q.active.cancelled && q.active.epoch === q.epoch) return true
+    return q.pending.some((it) => it.sessionId === sessionId && !it.cancelled && it.epoch === q.epoch)
+  }
+
+  /** 全局队列空闲且无未结束回合时退休它（与旧每会话队列回收同口径）。 */
+  private retireGlobalIfIdle(): void {
+    if (!this.global) return
+    const q = this.queues.get(GLOBAL_QUEUE_KEY)
+    if (!q) return
+    if (q.busy || q.pending.length > 0 || q.backoffTimer !== undefined || this.openTurns.size > 0) return
+    this.queues.delete(GLOBAL_QUEUE_KEY)
   }
 
   /**
@@ -493,7 +658,9 @@ export class TtsQueue {
     // 对外信号，而 close() 已在最早期同步 openTurns.clear()，故 close 之后再调用它对
     // 集合的操作恒为无操作——守卫无可观测后果。noteTurnEnd 的同守卫则确有后果（它会
     // 发 onIdle）。本仓只保留能用复现证据论证的判序，故不加。
-    this.openTurns.delete(sessionId); if (this.isIdle(sessionId)) this.queues.delete(sessionId)
+    this.openTurns.delete(sessionId)
+    if (this.global) this.retireGlobalIfIdle()
+    else if (this.isIdle(sessionId)) this.queues.delete(sessionId)
   }
 
   /** 当前引擎音频 MIME（/preview 的 Content-Type 也用它）。 */
@@ -524,11 +691,19 @@ export class TtsQueue {
     for (const q of this.queues.values()) {
       this.clearBackoff(q) // I8：切到新引擎立刻取消旧引擎的退避计时器并复位失败态
       q.epoch++ // 作废在途句：孤儿泵在下一句检查时 break，不再广播旧引擎帧
+      for (const item of q.pending) {
+        item.cancelled = true
+      }
+      if (q.active) {
+        q.active.cancelled = true
+      }
       q.pending.length = 0 // 弃掉积压（旧引擎的音色/语速已不适用）
       q.failStreak = 0
       q.errorNotified = false
       q.backoff = 0
     }
+    // 切引擎会作废全部在途/积压：已登记的 utterance 一律按取消通知（tool 调用据此外置 interrupted）。
+    this.cancelAllUtterances('engine-switched')
     void old.close().catch(() => {})
   }
 
@@ -601,38 +776,195 @@ export class TtsQueue {
    */
   private closed = false
 
-  /** 为某会话入队一句；若泵空闲则启动。 */
-  enqueue(sessionId: string, text: string): void {
+  /**
+   * 登记一个 utterance：总句数与完成/失败/取消回调。帧字段（playbackId/sentenceIndex/
+   * sentenceCount）可由 enqueue 的 meta 提供；此处登记的可作为缺省来源，且便于
+   * 调用方在全部句入队前就准备好回调。返回反登记函数（用于 signal 中止等清理）。
+   *
+   * 回调语义（各至多一次）：
+   *  · onComplete：全部 sentenceCount 句都已成功下发 final 帧或按空音频丢弃；
+   *  · onFailed：任一句合成失败（不可重试引擎首次失败即触发）；
+   *  · onCancelled：stop/cancel/cancelPlayback/setEngine/prune/close 等队列级取消命中。
+   */
+  registerUtterance(reg: UtteranceRegistration): () => void {
+    if (this.closed) return () => {}
+    if (!reg.playbackId) return () => {}
+    if (!Number.isFinite(reg.sentenceCount) || reg.sentenceCount < 1) return () => {}
+    const state: UtteranceState = {
+      playbackId: reg.playbackId,
+      sessionId: reg.sessionId,
+      sentenceCount: Math.floor(reg.sentenceCount),
+      kind: reg.kind,
+      targetTabId: reg.targetTabId,
+      nextIndex: 0,
+      done: new Set(),
+      broadcast: 0,
+      dropped: 0,
+      onComplete: reg.onComplete,
+      onFailed: reg.onFailed,
+      onCancelled: reg.onCancelled,
+    }
+    this.utterances.set(reg.playbackId, state)
+    return () => {
+      if (this.utterances.get(reg.playbackId) === state) this.utterances.delete(reg.playbackId)
+    }
+  }
+
+  /** 反登记 utterance（不触发回调）；用于调用方自行结算后的清理。 */
+  unregisterUtterance(playbackId: string): void {
+    this.utterances.delete(playbackId)
+  }
+
+  /**
+   * 只取消某个 utterance（playbackId）尚未合成的句子，并作废其正在进行的合成；
+   * 不影响同会话/其他会话的其他句子。返回是否命中了队列内容或登记。
+   */
+  cancelPlayback(playbackId: string, reason = 'cancelled'): boolean {
+    if (this.closed) return false
+    let touched = false
+    const entries = [...this.queues.entries()]
+    for (const [key, q] of entries) {
+      if (q.pending.length > 0) {
+        const kept: QueuedSentence[] = []
+        for (const item of q.pending) {
+          if (item.playbackId === playbackId) {
+            item.cancelled = true
+            touched = true
+          } else kept.push(item)
+        }
+        if (kept.length !== q.pending.length) {
+          q.pending = kept
+          if (q.pending.length === 0) this.clearBackoff(q)
+        }
+      }
+      if (q.pending.length === 0 && !q.busy && this.openTurns.size === 0) {
+        if (this.global && key === GLOBAL_QUEUE_KEY) this.retireGlobalIfIdle()
+        else if (!this.global && !q.backoffTimer) {
+          // 默认模式下队列已空且泵未跑：与 cancel() 不同，此处可以安全回收空队列。
+          this.queues.delete(key)
+        }
+      }
+    }
+    let matchingActive = false
+    let otherActive = false
+    for (const q of this.queues.values()) {
+      if (q.active && !q.active.cancelled && q.active.epoch === q.epoch) {
+        if (q.active.playbackId === playbackId) matchingActive = true
+        else otherActive = true
+      }
+    }
+    if (matchingActive) {
+      for (const q of this.queues.values()) {
+        if (q.active && q.active.playbackId === playbackId && !q.active.cancelled) {
+          q.active.cancelled = true
+          touched = true
+        }
+      }
+      if (!otherActive) this.engine.interrupt?.()
+    }
+    if (this.utterances.has(playbackId)) {
+      this.notifyUtteranceCancelled(playbackId, reason)
+      touched = true
+    }
+    this.retireGlobalIfIdle()
+    return touched
+  }
+
+  /**
+   * 清空全部会话的积压并作废所有在途句（stop/interrupt 用）。已登记的 utterance
+   * 全部按取消通知；被取消/停止的在途 synth 不再重试（与 cancel 同语义）。
+   */
+  cancelAll(reason = 'cancelled'): void {
+    if (this.closed) return
+    const affectedSessions = new Set<string>()
+    const activeSessions = new Set<string>()
+    let anyBusy = false
+    for (const q of this.queues.values()) {
+      this.clearBackoff(q)
+      q.epoch++
+      for (const item of q.pending) {
+        item.cancelled = true
+        affectedSessions.add(item.sessionId)
+      }
+      q.pending.length = 0
+      if (q.active) {
+        q.active.cancelled = true
+        affectedSessions.add(q.active.sessionId)
+        activeSessions.add(q.active.sessionId)
+      }
+      if (q.busy) anyBusy = true
+    }
+    if (anyBusy) this.engine.interrupt?.()
+    this.cancelAllUtterances(reason)
+    if (this.global) {
+      this.retireGlobalIfIdle()
+      for (const sid of affectedSessions) {
+        if (activeSessions.has(sid)) continue // 在途会话由 pump 收尾时统一发 onIdle
+        if (this.hasWorkForSession(sid)) continue
+        this.emitIdleForSession(sid)
+      }
+    } else {
+      for (const sid of affectedSessions) {
+        if (activeSessions.has(sid)) continue
+        if (this.isIdle(sid)) this.emitIdleForSession(sid)
+      }
+    }
+  }
+
+  /** 为某会话入队一句；若泵空闲则启动。meta 可选（旧调用保持原帧形状）。 */
+  enqueue(sessionId: string, text: string, meta?: TtsEnqueueMeta): void {
     if (this.closed) return // I-1：关闭后不入队、不起泵（否则会以 closed 状态再调 synthesize）
     // R15：有文本到达 = 本轮仍在产出，旧的「回合已结束」标记作废。此后到 host 的
     // noteTurnEnd 之间，队列排空只是句间/轮次间的空档，不得据此判定朗读结束。
     if (this.awaitTurnEnd) this.openTurns.add(sessionId)
-    let q = this.queues.get(sessionId)
+    const queueKey = this.global ? GLOBAL_QUEUE_KEY : sessionId
+    let q = this.queues.get(queueKey)
     if (!q) {
       q = { pending: [], busy: false, epoch: 0, errorNotified: false, backoff: 0, failStreak: 0 }
-      this.queues.set(sessionId, q)
+      this.queues.set(queueKey, q)
     }
+    const item = this.resolveQueuedItem(sessionId, text, meta, q.epoch)
     // 队列上限（防病理性积压失控）。20 → 500：长回复流式文本比 Edge 合成快时，
     // 积压超 20 就会静默丢最旧句子——「长话跳句」的另一来源。500 覆盖任意正常回复
     // 长度（每句仅几十字，内存无忧），仍留病理性护栏；超限告警而非静默。
     if (q.pending.length >= 500) {
       console.warn('[dsh-hotline] TTS queue overflow, dropping oldest sentence')
-      q.pending.shift()
+      const dropped = q.pending.shift()
+      if (dropped) this.utteranceFailed(dropped, new Error('TTS queue overflow'), 0)
+      // 溢出失败会结算并注销该 utterance；若新句所属 utterance 已被取消/失败，不得再入队
+      // （否则队列仍会为已作废的句调用付费合成，帧到 coordinator 后才被丢弃）。
+      if (item.playbackId && !this.utterances.has(item.playbackId)) return
     }
-    q.pending.push({ text, epoch: q.epoch })
-    void this.pump(sessionId, q)
+    q.pending.push(item)
+    void this.pump(queueKey, q)
   }
 
   /**
    * 弃掉某会话的所有积压并作废正在合成的句子（打断）。之后入队的句子
    * 获得新 epoch 正常播放。同时立刻中止在途合成（本地引擎杀子进程释放 CPU）。
+   *
+   * 全局模式下只移除该会话的积压句、只作废属于该会话的在途句，不牵连同队列的
+   * 其他会话；其他会话的句序与 epoch 保持不变。
    */
   cancel(sessionId: string): void {
+    if (this.global) {
+      this.cancelGlobalSession(sessionId)
+      return
+    }
     const q = this.queues.get(sessionId)
     const wasBusy = Boolean(q?.busy)
+    const removedPlaybackIds = new Set<string>()
     if (q) {
       this.clearBackoff(q)
       q.epoch++
+      for (const item of q.pending) {
+        item.cancelled = true
+        if (item.playbackId) removedPlaybackIds.add(item.playbackId)
+      }
+      if (q.active) {
+        q.active.cancelled = true
+        if (q.active.playbackId) removedPlaybackIds.add(q.active.playbackId)
+      }
       q.pending.length = 0
     }
     // 立刻中止在途合成：本地引擎杀子进程释放 CPU（在途句已被作废；否则其
@@ -643,11 +975,44 @@ export class TtsQueue {
     // - 本会话在途时必须立刻中止（否则满核合成饿死 ASR 解码，打断后定稿等待可达分钟级）。
     const othersBusy = [...this.queues].some(([sid, other]) => sid !== sessionId && other.busy)
     if (wasBusy && !othersBusy) this.engine.interrupt?.()
+    this.cancelUtterancesForSession(sessionId, 'cancelled', removedPlaybackIds)
+  }
+
+  /** 全局模式：只取消某会话的句（含在途句），不牵连同队列其他会话。 */
+  private cancelGlobalSession(sessionId: string): void {
+    const q = this.queues.get(GLOBAL_QUEUE_KEY)
+    const removedPlaybackIds = new Set<string>()
+    let activeCancelled = false
+    if (q) {
+      const kept: QueuedSentence[] = []
+      for (const item of q.pending) {
+        if (item.sessionId === sessionId) {
+          item.cancelled = true
+          if (item.playbackId) removedPlaybackIds.add(item.playbackId)
+        } else kept.push(item)
+      }
+      q.pending = kept
+      if (q.active && q.active.sessionId === sessionId) {
+        q.active.cancelled = true
+        activeCancelled = true
+        if (q.active.playbackId) removedPlaybackIds.add(q.active.playbackId)
+        this.engine.interrupt?.()
+      }
+      if (q.pending.length === 0) this.clearBackoff(q)
+    }
+    this.cancelUtterancesForSession(sessionId, 'cancelled', removedPlaybackIds)
+    if (q && !activeCancelled && !this.hasWorkForSession(sessionId)) this.emitIdleForSession(sessionId)
+    this.retireGlobalIfIdle()
   }
 
   /** 会话退出/被抢占时彻底清理其队列（防止 Map 长期累积）。 */
   prune(sessionId: string): void {
+    if (this.global) {
+      this.pruneGlobalSession(sessionId)
+      return
+    }
     const q = this.queues.get(sessionId)
+    const removedPlaybackIds = new Set<string>()
     if (q) {
       // 双重奏根治：孤儿泵不死——prune 只 delete queue 不提升 epoch 时，旧 q 的 pump
       // 继续合成并广播旧回合句子（item.epoch === q.epoch 对旧 q 永真），与新泵并行 →
@@ -660,71 +1025,320 @@ export class TtsQueue {
       // 由 pump finally 的排空退休承担，此方法保留为显式清理口，行为不变。
       this.clearBackoff(q)
       q.epoch++
+      for (const item of q.pending) {
+        item.cancelled = true
+        if (item.playbackId) removedPlaybackIds.add(item.playbackId)
+      }
+      if (q.active) {
+        q.active.cancelled = true
+        if (q.active.playbackId) removedPlaybackIds.add(q.active.playbackId)
+      }
       q.pending.length = 0
     }
     this.openTurns.delete(sessionId) // R15：随队列一并回收，防 openTurns 随会话数增长
     this.queues.delete(sessionId)
+    this.cancelUtterancesForSession(sessionId, 'pruned', removedPlaybackIds)
   }
 
-  private async pump(sessionId: string, q: SessionQueue): Promise<void> {
+  /** 全局模式：只清理某会话的句与回合标记，不删共享队列。 */
+  private pruneGlobalSession(sessionId: string): void {
+    const q = this.queues.get(GLOBAL_QUEUE_KEY)
+    const removedPlaybackIds = new Set<string>()
+    if (q) {
+      const kept: QueuedSentence[] = []
+      for (const item of q.pending) {
+        if (item.sessionId === sessionId) {
+          item.cancelled = true
+          if (item.playbackId) removedPlaybackIds.add(item.playbackId)
+        } else kept.push(item)
+      }
+      q.pending = kept
+      if (q.active && q.active.sessionId === sessionId) {
+        q.active.cancelled = true
+        if (q.active.playbackId) removedPlaybackIds.add(q.active.playbackId)
+      }
+      if (q.pending.length === 0) this.clearBackoff(q)
+    }
+    this.openTurns.delete(sessionId)
+    this.cancelUtterancesForSession(sessionId, 'pruned', removedPlaybackIds)
+    this.retireGlobalIfIdle()
+  }
+
+  /** 计算入队句的 utterance 关联（meta 优先；登记表补缺省并自动分配句序号）。 */
+  private resolveQueuedItem(
+    sessionId: string,
+    text: string,
+    meta: TtsEnqueueMeta | undefined,
+    epoch: number,
+  ): QueuedSentence {
+    const item: QueuedSentence = { text, epoch, sessionId }
+    const utt = meta?.playbackId ? this.utterances.get(meta.playbackId) : undefined
+    const playbackId = meta?.playbackId ?? utt?.playbackId
+    if (playbackId !== undefined) item.playbackId = playbackId
+    let sentenceIndex = meta?.sentenceIndex
+    if (utt) {
+      if (utt.sessionId === undefined) utt.sessionId = sessionId
+      if (sentenceIndex === undefined) sentenceIndex = utt.nextIndex
+      utt.nextIndex = Math.max(utt.nextIndex, (sentenceIndex ?? 0) + 1)
+      if (utt.kind === undefined && meta?.kind !== undefined) utt.kind = meta.kind
+      if (utt.targetTabId === undefined && meta?.targetTabId !== undefined) utt.targetTabId = meta.targetTabId
+    }
+    if (sentenceIndex !== undefined) item.sentenceIndex = sentenceIndex
+    const sentenceCount = meta?.sentenceCount ?? utt?.sentenceCount
+    if (sentenceCount !== undefined) item.sentenceCount = sentenceCount
+    const kind = meta?.kind ?? utt?.kind
+    if (kind !== undefined) item.kind = kind
+    const targetTabId = meta?.targetTabId ?? utt?.targetTabId
+    if (targetTabId !== undefined) item.targetTabId = targetTabId
+    return item
+  }
+
+  /** utterance 记账：一句成功下发或按空音频丢弃；全部句到齐后触发 onComplete。 */
+  private utteranceDone(item: QueuedSentence, outcome: 'broadcast' | 'dropped'): void {
+    const playbackId = item.playbackId
+    if (!playbackId) return
+    const utt = this.utterances.get(playbackId)
+    if (!utt) return
+    const index = item.sentenceIndex ?? utt.nextIndex++
+    utt.nextIndex = Math.max(utt.nextIndex, index + 1)
+    if (!utt.done.has(index)) {
+      utt.done.add(index)
+      if (outcome === 'broadcast') utt.broadcast += 1
+      else utt.dropped += 1
+    }
+    if (utt.done.size < utt.sentenceCount) return
+    this.utterances.delete(playbackId)
+    const result: UtteranceComplete = {
+      playbackId,
+      sessionId: utt.sessionId ?? item.sessionId,
+      sentenceCount: utt.sentenceCount,
+      broadcast: utt.broadcast,
+      dropped: utt.dropped,
+    }
+    try {
+      utt.onComplete?.(result)
+    } catch {
+      // 回调错误不得杀死泵
+    }
+  }
+
+  /** utterance 失败：删除登记并触发一次 onFailed。 */
+  private utteranceFailed(item: QueuedSentence, error: unknown, attempts: number): void {
+    const playbackId = item.playbackId
+    if (!playbackId) return
+    const utt = this.utterances.get(playbackId)
+    if (!utt) return
+    this.utterances.delete(playbackId)
+    const failure: UtteranceFailure = {
+      playbackId,
+      sessionId: utt.sessionId ?? item.sessionId,
+      sentenceIndex: item.sentenceIndex,
+      text: item.text,
+      error,
+      message: redactSecrets(error),
+      code: errorCodeOf(error),
+      attempts,
+    }
+    try {
+      utt.onFailed?.(failure)
+    } catch {
+      // 回调错误不得杀死泵
+    }
+  }
+
+  private notifyUtteranceCancelled(playbackId: string, reason: string): void {
+    const utt = this.utterances.get(playbackId)
+    if (!utt) return
+    this.utterances.delete(playbackId)
+    try {
+      utt.onCancelled?.({ playbackId, sessionId: utt.sessionId ?? '', reason })
+    } catch {
+      // 回调错误不得杀死泵
+    }
+  }
+
+  private cancelAllUtterances(reason: string): void {
+    for (const [playbackId, utt] of [...this.utterances]) {
+      this.utterances.delete(playbackId)
+      try {
+        utt.onCancelled?.({ playbackId, sessionId: utt.sessionId ?? '', reason })
+      } catch {
+        // 回调错误不得杀死泵
+      }
+    }
+  }
+
+  private cancelUtterancesForSession(sessionId: string, reason: string, playbackIds?: Set<string>): void {
+    for (const [playbackId, utt] of [...this.utterances]) {
+      if (utt.sessionId !== sessionId && !(playbackIds?.has(playbackId) ?? false)) continue
+      this.utterances.delete(playbackId)
+      try {
+        utt.onCancelled?.({ playbackId, sessionId: utt.sessionId ?? sessionId, reason })
+      } catch {
+        // 回调错误不得杀死泵
+      }
+    }
+  }
+
+  /** 句子被取消/作废时补发 utterance 取消通知（登记已被队列级取消删掉时为 no-op）。 */
+  private utteranceCancelledFromItem(item: QueuedSentence, reason: string): void {
+    if (item.playbackId) this.notifyUtteranceCancelled(item.playbackId, reason)
+  }
+
+  private emitIdleForSession(sessionId: string): void {
+    if (this.closed) return
+    if (this.openTurns.has(sessionId)) return
+    try {
+      this.onIdle?.(sessionId)
+    } catch {
+      // 回调错误不影响队列
+    }
+  }
+
+  /** 单句是否已作废：关闭、单句取消、或所属队列 epoch 已变。 */
+  private isItemDead(item: QueuedSentence, q: SessionQueue): boolean {
+    return this.closed || item.cancelled === true || item.epoch !== q.epoch
+  }
+
+  /**
+   * 单句合成（含重试策略）：引擎声明 retryable=false 时最多 1 次（不 sleep、不 onRetry）；
+   * 否则 maxAttempts（缺省 3）+ 400/800ms 退避 + synthBudgetMs 预算。取消/关闭立即返回 dead。
+   */
+  private async synthItem(
+    sessionId: string,
+    item: QueuedSentence,
+    q: SessionQueue,
+  ): Promise<
+    | { status: 'ok'; buf: Buffer; mime: string | null }
+    | { status: 'failed'; error: unknown; attempts: number }
+    | { status: 'dead' }
+  > {
+    const maxAttempts = resolveMaxAttempts(this.engine)
+    const startedAt = Date.now()
+    let lastError: unknown = null
+    let attempts = 0
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (this.isItemDead(item, q)) return { status: 'dead' }
+      attempts = attempt + 1
+      try {
+        const withMime = this.engine.synthesizeWithMime
+        if (withMime) {
+          const r = await withMime.call(this.engine, item.text)
+          if (this.isItemDead(item, q)) return { status: 'dead' }
+          return { status: 'ok', buf: r.buf, mime: r.mime }
+        }
+        const buf = await this.engine.synthesize(item.text)
+        if (this.isItemDead(item, q)) return { status: 'dead' }
+        return { status: 'ok', buf, mime: null }
+      } catch (e) {
+        lastError = e
+        console.warn(`[dsh-hotline] synthesis failed (${attempt + 1}/${maxAttempts}): ${redactSecrets(e)}`)
+        if (this.isItemDead(item, q)) return { status: 'dead' }
+        if (attempt >= maxAttempts - 1) break
+        const sleepMs = 400 * (attempt + 1)
+        if (Date.now() - startedAt + sleepMs < this.synthBudgetMs) {
+          try {
+            this.onRetry?.(sessionId, attempt + 2, maxAttempts)
+          } catch {
+            // listener errors must not kill pump
+          }
+          await this.retrySleep(sleepMs)
+          if (this.isItemDead(item, q)) return { status: 'dead' }
+        } else {
+          break
+        }
+      }
+    }
+    return { status: 'failed', error: lastError, attempts }
+  }
+
+  /** 下发一句的 data + final 帧（帧字段由 item 的 utterance 关联决定；旧调用不带扩展字段）。 */
+  private emitSentence(item: QueuedSentence, sentenceId: number, buf: Buffer, mime: string): void {
+    const extras: Partial<TtsChunkFrame> = {}
+    if (item.playbackId !== undefined) extras.playbackId = item.playbackId
+    if (item.sentenceIndex !== undefined) extras.sentenceIndex = item.sentenceIndex
+    if (item.sentenceCount !== undefined) extras.sentenceCount = item.sentenceCount
+    if (item.kind !== undefined) extras.kind = item.kind
+    if (item.targetTabId !== undefined) extras.targetTabId = item.targetTabId
+    const dataFrame: TtsChunkFrame = {
+      sessionId: item.sessionId,
+      sentenceId,
+      ...extras,
+      chunkId: 0,
+      final: false,
+      audio: buf.toString('base64'),
+      mime,
+    }
+    for (const fn of this.listeners) {
+      try {
+        fn(dataFrame)
+      } catch {
+        // listener 错误不得杀死泵
+      }
+    }
+    const finalFrame: TtsChunkFrame = {
+      sessionId: item.sessionId,
+      sentenceId,
+      ...extras,
+      chunkId: 1,
+      final: true,
+      text: item.text,
+      audio: '',
+      mime,
+    }
+    for (const fn of this.listeners) {
+      try {
+        fn(finalFrame)
+      } catch {
+        // listener 错误不得杀死泵
+      }
+    }
+  }
+
+  private async pump(queueKey: string, q: SessionQueue): Promise<void> {
     if (this.closed || q.busy || q.backoffTimer !== undefined) return // I-1 + I8：关闭/在途/退避窗内不起泵
     q.busy = true
+    const idled = new Set<string>()
+    const touchedSessions = new Set<string>()
+    let currentSessionId = this.global ? '' : queueKey
+    const emitIdleIfDone = (sessionId: string): void => {
+      if (!this.global || idled.has(sessionId)) return
+      if (this.openTurns.has(sessionId)) return
+      if (this.hasWorkForSession(sessionId)) return
+      idled.add(sessionId)
+      try {
+        this.onIdle?.(sessionId)
+      } catch {
+        // 回调错误不影响队列
+      }
+    }
     try {
       while (q.pending.length > 0) {
         if (this.closed) break // I-1：关闭后不再取新句（防 close 后继续 synthesize）
         const item = q.pending.shift()!
-        // 单句合成有界重试：Edge 云端 WebSocket 偶发 ETIMEDOUT（实测日志），
-        // 失败即静默丢句会表现为「长话没规律跳过几句」——重试 3 次、退避后仍失败才跳过。
-        const MAX_SYNTH_ATTEMPTS = 3
-        const startedAt = Date.now()
-        let buf: Buffer | null = null
-        // 远程引擎按真实字节嗅探出的 MIME：必须与本句字节一同传递，不能读引擎级「最近一次」。
-        let frameMime: string | null = null
-        for (let attempt = 0; attempt < MAX_SYNTH_ATTEMPTS; attempt++) {
-          if (item.epoch !== q.epoch) break // 打断：停止重试
-          // R13（Issue #15 Important-1）：重试 sleep 期间 close 落进来 → 睡醒直接
-          // synthesize 已 close 的引擎。I-1 的 5 处判序全在重试循环**之外**，此处是
-          // 漏掉的第 6 条路径（实测复现：close 后仍有两次 synthesize@closed=true）。
-          // 后果同 I-1：tts-local 的 close() 已置空 child/childInit/ready → ensureReady
-          // 首行守卫失效 → 重走模型校验 + fork 孤儿子进程。真实时序无需网络故障——
-          // close→kill child→在途 synthesize 被 child.on('exit') 的 rejectAll 打回即可进入。
-          if (this.closed) break
-          try {
-            const withMime = this.engine.synthesizeWithMime
-            if (withMime) {
-              const r = await withMime.call(this.engine, item.text)
-              buf = r.buf
-              frameMime = r.mime
-            } else {
-              buf = await this.engine.synthesize(item.text)
-            }
-            break
-          } catch (e) {
-            console.warn(`[dsh-hotline] synthesis failed (${attempt + 1}/${MAX_SYNTH_ATTEMPTS}): ${redactSecrets(e)}`)
-            // 被打断/关闭后不再重试：epoch 已变（cancel/interrupt 会先 bump epoch）或队列已关，
-            // 继续 sleep+重试只是白等（实测：切焦点时多出 400ms 空转，测试与真机都受影响）。
-            if (item.epoch !== q.epoch || this.closed) break
-            const sleepMs = 400 * (attempt + 1)
-            if (attempt < MAX_SYNTH_ATTEMPTS - 1 && Date.now() - startedAt + sleepMs < this.synthBudgetMs) {
-              try {
-                this.onRetry?.(sessionId, attempt + 2, MAX_SYNTH_ATTEMPTS)
-              } catch {
-                // listener errors must not kill pump
-              }
-              await this.retrySleep(sleepMs)
-            } else {
-              break
-            }
-          }
-        }
+        q.active = item
+        const sessionId = item.sessionId
+        currentSessionId = sessionId
+        touchedSessions.add(sessionId)
+        const res = await this.synthItem(sessionId, item, q)
         // I-1：关闭后不广播——在途那句的 synthesize 允许自然结束（无法取消），但其
         // 结果已无接收方（客户端 SSE 已断），继续广播只会往断开的连接写帧。
-        if (this.closed) break
-        if (item.epoch !== q.epoch) continue
-        if (buf === null) {
-          // 重试耗尽：跳过该句（不阻塞队列），但**显式通知**调用方——静默丢句在真机上
-          // 表现为「AI 回复偶尔整条/某句不朗读」，用户无从判断是网络还是功能坏了。
+        if (this.closed) {
+          if (q.active === item) q.active = undefined
+          break
+        }
+        if (res.status === 'dead' || item.cancelled || item.epoch !== q.epoch) {
+          if (q.active === item) q.active = undefined
+          this.utteranceCancelledFromItem(item, 'cancelled')
+          emitIdleIfDone(sessionId)
+          continue
+        }
+        if (res.status === 'failed') {
+          if (q.active === item) q.active = undefined
+          // 重试耗尽（或不可重试引擎首次失败）：跳过该句（不阻塞队列），但**显式通知**调用方——
+          // 静默丢句在真机上表现为「AI 回复偶尔整条/某句不朗读」，用户无从判断是网络还是功能坏了。
           q.failStreak++
+          this.utteranceFailed(item, res.error, res.attempts)
           this.onSkip?.(sessionId, item.text, q.failStreak)
           // A2 审计 Important：errorNotified 只在外层 catch 置位（注释自述近乎不可达），
           // 于是恒失败时 while 继续空转、1s→8s 退避永不生效（实测 3 句恒失败 = 9 次调用、0 个≥1s 定时器）。
@@ -733,52 +1347,31 @@ export class TtsQueue {
             q.errorNotified = true
             break
           }
+          emitIdleIfDone(sessionId)
           continue
         }
-        // B-3：空音频（0 字节 / 44 字节空 WAV）整句丢弃——不发帧、不占句号、
-        // 不计失败、不 onSkip。它是「合成成功但无内容」（如 Edge 遇到纯情绪标签句），
-        // 既不是失败（不该走 onSkip 提示），也不该占掉全局句号（seq 是全局发号器，
-        // 占掉即在句号序列里留空洞）；更不能清零 failStreak（那会洗掉真实的连败）。
-        if (isEmptyAudio(buf)) continue
+        const buf = res.buf
+        if (isEmptyAudio(buf)) {
+          // B-3：空音频（0 字节 / 44 字节空 WAV）整句丢弃——不发帧、不占句号、
+          // 不计失败、不 onSkip。它是「合成成功但无内容」（如 Edge 遇到纯情绪标签句），
+          // 既不是失败（不该走 onSkip 提示），也不该占掉全局句号（seq 是全局发号器，
+          // 占掉即在句号序列里留空洞）；更不能清零 failStreak（那会洗掉真实的连败）。
+          if (q.active === item) q.active = undefined
+          this.utteranceDone(item, 'dropped')
+          emitIdleIfDone(sessionId)
+          continue
+        }
         q.errorNotified = false // 有帧成功：复位不可达提示
         q.failStreak = 0
         q.backoff = 0 // 成功后退避清零，防下次失败时退避窗口无限递增
         // R15 T-3：发号器是全局的（会话维度不再持有 seq），故本会话的句号必然大于它
         // 历史上的任何一句——即使中间的队列对象已被回收，见 queues 声明处的 seq 单调不变式。
         const sentenceId = this.seq++
-        const mime = frameMime ?? this.engine.mime
-        // 单 chunk（整句音频）+ final 帧（字幕文本）：客户端按句拼帧后解码起播。
-        const dataFrame: TtsChunkFrame = {
-          sessionId,
-          sentenceId,
-          chunkId: 0,
-          final: false,
-          audio: buf.toString('base64'),
-          mime,
-        }
-        for (const fn of this.listeners) {
-          try {
-            fn(dataFrame)
-          } catch {
-            // listener 错误不得杀死泵
-          }
-        }
-        const finalFrame: TtsChunkFrame = {
-          sessionId,
-          sentenceId,
-          chunkId: 1,
-          final: true,
-          text: item.text,
-          audio: '',
-          mime,
-        }
-        for (const fn of this.listeners) {
-          try {
-            fn(finalFrame)
-          } catch {
-            // listener 错误不得杀死泵
-          }
-        }
+        const mime = res.mime ?? this.engine.mime
+        this.emitSentence(item, sentenceId, buf, mime)
+        this.utteranceDone(item, 'broadcast')
+        if (q.active === item) q.active = undefined
+        emitIdleIfDone(sessionId)
       }
     } catch (e) {
       // M6（Issue #15 R11）：注释改如实。早年写「把句子推回以便重试」——**无对应代码**：
@@ -786,18 +1379,17 @@ export class TtsQueue {
       // 本 catch 实际只做两件事：打一行带 sessionId 的诊断日志 + 每会话首次置
       // errorNotified 并回调 onError。且它近乎不可达——内层 for 循环已对每次
       // synthesize 做了 try/catch + 3 次重试，能逃到这里的只有监听器之外的非预期抛错。
-      // 批 A：补 sessionId 上下文（item / attempt 是 while/for 内部 const/let，
-      // 外层 catch 不可见——不做捕获重构以保持外科手术式改动）。
-      console.warn(`[dsh-hotline] TTS unavailable: sid=${sessionId} err=${redactSecrets(e)}`)
+      const sid = q.active?.sessionId ?? currentSessionId
+      console.warn(`[dsh-hotline] TTS unavailable: sid=${sid} err=${redactSecrets(e)}`)
       if (!q.errorNotified) {
         q.errorNotified = true
-        this.onError?.(sessionId)
+        this.onError?.(sid)
       }
     } finally {
       q.busy = false
       // 防御：prune 后同会话立即重入时，孤儿泵不得带着残余 pending 重启
       // （否则与新的 SessionQueue 双泵并行合成）。
-      if (this.queues.get(sessionId) !== q) return
+      if (this.queues.get(queueKey) !== q) return
       // I-1：关闭后不重排——即时重启与 backoff timer 都不排（close 的 clear 之后
       // 不得再有新 timer 入集，否则又是同一条泄漏链）。
       if (this.closed) return
@@ -805,30 +1397,24 @@ export class TtsQueue {
         // R15（Issue #15 Important-2）：回合仍在进行时，本次排空只是轮次间的空档
         // （工具执行 / 长思考），不是「朗读结束」——此时不发 onIdle，否则 mode:once
         // 会在空档里提前 exitMode，后半段回复永不朗读。等 host 的 noteTurnEnd 确认。
-        if (!this.openTurns.has(sessionId)) {
-          try {
-            this.onIdle?.(sessionId)
-          } catch {
-            // 回调错误不影响队列
+        if (this.global) {
+          for (const sid of touchedSessions) emitIdleIfDone(sid)
+          this.retireGlobalIfIdle()
+        } else {
+          if (!this.openTurns.has(queueKey)) {
+            try {
+              this.onIdle?.(queueKey)
+            } catch {
+              // 回调错误不影响队列
+            }
           }
+          // R15（Issue #15 T-3）：排空即退休本队列——SessionQueue 只在有活时存在。
+          // 安全性（三条都必要）：1) 只在 pending===0 分支（不排 timer/不重启泵）；
+          // 2) finally 内同步无 await 交错；3) 已排除 prune 后重入与 closed 两条路。
+          // 回合仍在进行（openTurns）时保留队列以跨流式句子累积 failStreak，回合结束时由
+          // noteTurnEnd/abandonTurn 回收。
+          if (!this.openTurns.has(queueKey)) this.queues.delete(queueKey)
         }
-        // R15（Issue #15 T-3）：排空即退休本队列——SessionQueue 只在有活时存在。
-        // 安全性（三条都必要）：
-        //  1) 只在 finally 的 pending===0 分支做：此分支不排退避 timer、不重启泵，
-        //     故退休后不可能再有本 q 的 pump 被唤醒（孤儿泵双播的那条老路因此仍被
-        //     「本 q 已收工」这条更强的前提关着，不必依赖 queues.get()===q 那道防御）；
-        //  2) finally 内从 q.busy=false 到此处全是同步代码，无 await 交错 → 退休与
-        //     enqueue 重建不会竞态；
-        //  3) finally 前段已 return 掉 queues.get()!==q（prune 后重入）与 closed 两条路，
-        //     退休只可能删掉仍在册的自身队列。
-        // 一并丢弃的还有 errorNotified（逐会话「不可达只通知一次」的去重载体）：本表中
-        // 该标志只在外层 catch 里置位，而外层 catch 按本文件 M6 注释自述「近乎不可达」
-        // （内层 for 已对每次 synthesize 做了 try/catch + 3 次重试）。为一条近乎不可达的
-        // 路径保留整张表的增长不值得——故不设例外。**语义变化**：极端情况下同一会话
-        // 的第二次 onError 现在会再通知一次（客户端 toast 逐次弹，而非整会话一次）；
-        // 这是「每次发生都值得告知」的合理方向，代价为零可观测性的正常路径。
-        // 回合仍在进行（openTurns）时保留队列以跨流式句子累积 failStreak，回合结束时由 noteTurnEnd/abandonTurn 回收。
-        if (!this.openTurns.has(sessionId)) this.queues.delete(sessionId)
       } else {
         // 失败退避：1s 指数递增至多 8s；成功/无错误即时。
         // 首档退避至少 1s（此前 backoff 初值 0 会先立即重试一次，等于退避没生效）。
@@ -839,11 +1425,11 @@ export class TtsQueue {
           const timer = setTimeout(() => {
             this.backoffTimers.delete(timer)
             if (q.backoffTimer === timer) q.backoffTimer = undefined
-            void this.pump(sessionId, q)
+            void this.pump(queueKey, q)
           }, delay)
           q.backoffTimer = timer
           this.backoffTimers.add(timer)
-        } else void this.pump(sessionId, q)
+        } else void this.pump(queueKey, q)
       }
     }
   }
@@ -862,6 +1448,8 @@ export class TtsQueue {
     // void queue.close() 不 cancel 不 prune，故闸门必须自成闭环。
     this.closed = true
     this.openTurns.clear() // R15：回合标记一并清空（close 后不得再有回合结束信号）
+    // 已登记 utterance 一并按取消通知（tool 调用等不得因关闭而永久挂起）。
+    this.cancelAllUtterances('closed')
     // M7②：先取消所有待触发的退避重启，再关引擎——否则计时器会在 close 后触发 pump，
     // 让本地引擎 ensureReady() 重新 fork 出一个孤儿子进程（热重载泄漏）。
     for (const q of this.queues.values()) q.backoffTimer = undefined
