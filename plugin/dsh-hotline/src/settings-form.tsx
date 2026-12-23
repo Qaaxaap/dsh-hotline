@@ -37,12 +37,10 @@ import { VoicePreviewButton, SelfTestSection } from './settings-preview.tsx'
 
 const IS_MAC_UI = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '')
 
-/** 客户端运行态直接消费、可即时生效的字段：保存成功后通知 client 重拉 /config。
- *  其余字段由进入语音模式时的 fetchConfig 快照消费，仍属「下次进入生效」。
- *  与 effective-pending.NEXT_ENTRY_FIELD_SPECS 互斥（测试锁定）。 */
-const LIVE_CLIENT_FIELDS = new Set(['mode', 'autoSend'])
-function notifySettingsChanged(field: string, ok: unknown): void {
-  if (ok === false || !LIVE_CLIENT_FIELDS.has(field)) return
+/** v1 所有设置保存后即时生效：每次成功保存都通知当前页的 voice-controller 重拉 /config
+ *  （快捷键、预览、打断模式、显示设置、唤醒词/默认目标等都在运行态 boot 里）。 */
+function notifySettingsChanged(_field: string, ok: unknown): void {
+  if (ok === false) return
   try {
     window.dispatchEvent(new Event('hotline-settings-changed'))
   } catch {
@@ -1142,6 +1140,295 @@ const PRESET_LABEL: Record<string, () => string> = {
 }
 
 /** host 下发的预设数据形状（/presets；非机密，含可选音色表）。 */
+interface WakeWordView {
+  name: string
+  type: 'exclusive' | 'group'
+  sessions: string[]
+  typeSource: 'user' | 'agent'
+  bindingSource: 'user' | 'agent'
+}
+
+interface WakeListResponse {
+  names?: WakeWordView[]
+  kws?: { state?: string; errorCode?: string | null; keywords?: string[]; progress?: number | null; rejected?: Array<{ name: string; code: string }> }
+}
+
+const WAKE_ERR_KEY: Record<string, TKey> = {
+  wake_name_invalid: 'wakeErrInvalid',
+  wake_name_exists: 'wakeErrExists',
+  wake_unknown: 'wakeErrUnknown',
+  wake_not_bound: 'wakeErrUnknown',
+  wake_type_invalid: 'wakeErrInvalid',
+  wake_sessions_invalid: 'wakeErrSessions',
+  wake_sessions_conflict: 'wakeErrSessions',
+  wake_session_unknown: 'wakeErrSessions',
+  wake_limit_reached: 'wakeErrLimit',
+  persist_failed: 'wakeErrGeneric',
+  target_invalid: 'wakeErrGeneric',
+  no_target: 'wakeErrGeneric',
+  empty: 'wakeErrInvalid',
+  too_long: 'wakeErrInvalid',
+  non_chinese: 'wakeErrInvalid',
+  unconvertible: 'wakeErrUnconvertible',
+  oov_token: 'wakeErrOov',
+  tokens_unavailable: 'wakeErrOov',
+  kws_tokens_unavailable: 'wakeErrOov',
+}
+
+function sessionsForTarget(
+  sessionDirectory: (() => Array<{ id: string; title: string }>) | undefined,
+  current: unknown,
+): Array<{ id: string; title: string }> {
+  let list: Array<{ id: string; title: string }> = []
+  try {
+    list = sessionDirectory?.() ?? []
+  } catch {
+    list = []
+  }
+  const out = [...list]
+  if (typeof current === 'string' && current && !out.some((s) => s.id === current)) out.push({ id: current, title: current })
+  return out
+}
+
+function WakeNamesSection({ sessionDirectory }: { sessionDirectory?: () => Array<{ id: string; title: string }> }): React.ReactElement {
+  useLang()
+  const sessions = (() => {
+    try {
+      return sessionDirectory?.() ?? []
+    } catch {
+      return []
+    }
+  })()
+  const titleOf = (id: string): string => sessions.find((s) => s.id === id)?.title ?? id
+  const [names, setNames] = useState<WakeWordView[]>([])
+  const [kws, setKws] = useState<WakeListResponse['kws']>(undefined)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [addName, setAddName] = useState('')
+  const [addType, setAddType] = useState<'exclusive' | 'group'>('exclusive')
+  const [addSessions, setAddSessions] = useState<string[]>([])
+  const [editing, setEditing] = useState<string | null>(null)
+  const [editSessions, setEditSessions] = useState<string[]>([])
+
+  const applyResponse = (data: WakeListResponse | null): void => {
+    if (!data) return
+    if (Array.isArray(data.names)) setNames(data.names.filter((n): n is WakeWordView => Boolean(n && typeof n.name === 'string')))
+    if (data.kws && typeof data.kws === 'object') setKws(data.kws)
+  }
+
+  const load = async (): Promise<void> => {
+    try {
+      const res = await fetch(location.origin + BASE_PATH + '/wake-words', { signal: AbortSignal.timeout(6000) })
+      if (!res.ok) return
+      applyResponse((await res.json()) as WakeListResponse)
+    } catch {
+      // 读取失败不打断设置页；下次重试
+    }
+  }
+
+  useEffect(() => {
+    void load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // 添加唤醒词后 KWS 在后台下载模型/启动 worker；名称存在但状态未就绪时轮询，直到 ready/error。
+  useEffect(() => {
+    if (names.length === 0) return
+    if (kws?.state === 'ready' || kws?.state === 'error') return
+    const timer = setInterval(() => void load(), 1500)
+    return () => clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [names.length, kws?.state])
+
+  const mutate = async (body: Record<string, unknown>, optimistic?: (list: WakeWordView[]) => void): Promise<boolean> => {
+    if (busy) return false
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await fetch(location.origin + BASE_PATH + '/wake-words', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(10000),
+      })
+      let data: any = null
+      try {
+        data = await res.json()
+      } catch {
+        // ignore
+      }
+      if (!res.ok) {
+        const code = typeof data?.code === 'string' ? data.code : 'wakeErrGeneric'
+        setError(tr((WAKE_ERR_KEY[code] ?? 'wakeErrGeneric') as TKey))
+        return false
+      }
+      applyResponse(data as WakeListResponse)
+      if (optimistic) optimistic(names)
+      // 唤醒词列表变化影响运行态 boot（状态条/菜单/唤醒词提示）与本页设置卡；通知控制器重拉 /config。
+      try {
+        window.dispatchEvent(new Event('hotline-settings-changed'))
+      } catch {
+        // 非浏览器环境
+      }
+      return true
+    } catch {
+      setError(tr('wakeErrGeneric'))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const toggle = (list: string[], id: string): string[] => (list.includes(id) ? list.filter((s) => s !== id) : [...list, id])
+
+  const kwsText =
+    names.length === 0
+      ? tr('wakeKwsIdle')
+      : kws?.state === 'ready'
+        ? tr('wakeKwsReady')
+        : kws?.state === 'error'
+          ? tr('wakeKwsError')
+          : kws?.progress !== null && kws?.progress !== undefined
+            ? tr('kwsModelDownloading', { percent: String(kws.progress) })
+            : tr('wakeKwsLoading')
+
+  const sessionChecks = (selected: string[], onToggle: (id: string) => void): React.ReactElement => (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', maxHeight: 140, overflowY: 'auto', padding: '2px 0' }}>
+      {sessions.length === 0 && <span style={{ fontSize: 11.5, color: t.term }}>{tr('targetMenuNone')}</span>}
+      {sessions.map((s) => (
+        <label key={s.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer' }}>
+          <input type="checkbox" aria-label={`${tr('wakeBindLabel')}: ${s.title || s.id}`} checked={selected.includes(s.id)} onChange={() => onToggle(s.id)} />
+          <span>{s.title || s.id}</span>
+        </label>
+      ))}
+    </div>
+  )
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%', maxWidth: 560 }}>
+      <div style={{ fontSize: 11.5, lineHeight: '17px', color: t.term }}>{kwsText}</div>
+      {error && (
+        <div role="alert" style={{ fontSize: 12, color: 'var(--dsw-alias-state-error-primary, #f85149)' }}>
+          {error}
+        </div>
+      )}
+      {names.map((entry) => (
+        <div key={entry.name} style={{ border: `1px solid ${t.border}`, borderRadius: 8, padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: 13 }}>{entry.name}</strong>
+            <select
+              aria-label={tr('wakeTypeExclusive') + ' / ' + tr('wakeTypeGroup')}
+              value={entry.type}
+              disabled={busy}
+              onChange={(e) => {
+                const type = e.target.value === 'group' ? 'group' : 'exclusive'
+                void mutate({ action: 'update', name: entry.name, type })
+              }}
+              style={{ ...inputStyle, width: 'auto', maxWidth: 150, minHeight: 28, padding: '3px 8px', fontSize: 12 }}
+            >
+              <option value="exclusive">{tr('wakeTypeExclusive')}</option>
+              <option value="group">{tr('wakeTypeGroup')}</option>
+            </select>
+            <span style={{ fontSize: 11, color: t.term }}>
+              {tr(entry.typeSource === 'user' ? 'wakeSourceUser' : 'wakeSourceAgent')}
+              {entry.bindingSource === 'user' ? ' · ' + tr('wakeSourceUser') : ''}
+            </span>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (editing === entry.name) {
+                  setEditing(null)
+                } else {
+                  setEditing(entry.name)
+                  setEditSessions([...entry.sessions])
+                }
+              }}
+              style={{ marginLeft: 'auto', fontSize: 12, background: 'transparent', border: `1px solid ${t.border}`, borderRadius: 6, padding: '2px 8px', color: t.label, cursor: 'pointer' }}
+            >
+              {tr(editing === entry.name ? 'wakeCancel' : 'wakeEditBind')}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void mutate({ action: 'delete', name: entry.name })}
+              style={{ fontSize: 12, background: 'transparent', border: `1px solid ${t.border}`, borderRadius: 6, padding: '2px 8px', color: 'var(--dsw-alias-state-error-primary, #f85149)', cursor: 'pointer' }}
+            >
+              {tr('wakeDelete')}
+            </button>
+          </div>
+          <div style={{ fontSize: 12, color: t.term }}>
+            {tr('wakeBindLabel')}: {entry.sessions.length > 0 ? entry.sessions.map(titleOf).join(tr('wakeBindSep')) : tr('wakeNoSessions')}
+          </div>
+          {editing === entry.name && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontSize: 11.5, color: t.term }}>{tr('wakeBindHint')}</span>
+              {sessionChecks(editSessions, (id) => setEditSessions((prev) => toggle(prev, id)))}
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    void mutate({ action: 'update', name: entry.name, sessions: editSessions }).then((ok) => {
+                      if (ok) setEditing(null)
+                    })
+                  }}
+                  style={{ fontSize: 12, borderRadius: 6, border: `1px solid ${t.border}`, background: 'var(--dsw-alias-bg-layer-2)', color: t.label, padding: '3px 10px', cursor: 'pointer' }}
+                >
+                  {tr('wakeSave')}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      ))}
+      {names.length === 0 && <div style={{ fontSize: 12, lineHeight: '18px', color: t.term }}>{tr('wakeEmpty')}</div>}
+      <div style={{ border: `1px dashed ${t.border}`, borderRadius: 8, padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          <input
+            type="text"
+            value={addName}
+            onChange={(e) => setAddName(e.target.value)}
+            placeholder={tr('wakeNamePlaceholder')}
+            aria-label={tr('wakeNamePlaceholder')}
+            style={{ ...inputStyle, width: 160, minHeight: 30, padding: '4px 9px', fontSize: 12.5 }}
+          />
+          <select
+            aria-label={tr('wakeTypeExclusive') + ' / ' + tr('wakeTypeGroup')}
+            value={addType}
+            onChange={(e) => {
+              const type = e.target.value === 'group' ? 'group' : 'exclusive'
+              setAddType(type)
+              if (type === 'exclusive') setAddSessions((prev) => prev.slice(0, 1))
+            }}
+            style={{ ...inputStyle, width: 'auto', maxWidth: 140, minHeight: 30, padding: '4px 8px', fontSize: 12.5 }}
+          >
+            <option value="exclusive">{tr('wakeTypeExclusive')}</option>
+            <option value="group">{tr('wakeTypeGroup')}</option>
+          </select>
+          <button
+            type="button"
+            disabled={busy || addName.trim() === ''}
+            onClick={() => {
+              void mutate({ action: 'add', name: addName.trim(), type: addType, ...(addSessions.length > 0 ? { sessions: addSessions } : {}) }).then((ok) => {
+                if (ok) {
+                  setAddName('')
+                  setAddSessions([])
+                }
+              })
+            }}
+            style={{ fontSize: 12.5, borderRadius: 6, border: `1px solid ${t.border}`, background: 'var(--dsw-alias-bg-layer-2)', color: t.label, padding: '4px 12px', cursor: 'pointer' }}
+          >
+            {busy ? tr('wakeAdding') : tr('wakeAdd')}
+          </button>
+        </div>
+        <span style={{ fontSize: 11.5, color: t.term }}>{tr('wakeBindHint')}</span>
+        {sessionChecks(addSessions, (id) => setAddSessions((prev) => (addType === 'exclusive' ? (prev.includes(id) ? [] : [id]) : toggle(prev, id))))}
+      </div>
+    </div>
+  )
+}
+
 interface HostPreset { baseUrl: string; model: string; voice: string; voices?: string[] }
 
 /**
@@ -1322,21 +1609,7 @@ function Row({ name, desc, children }: { name: string; desc: string; children: R
  *  中文界面（「交互模式（当前生效 toggle）」「字幕字号（当前生效 1）」）。fmt 一律映射到
  *  词典现有键（tr），单位也走词典（M-1：unitMs/unitMin/unitDb），不出现硬编码英文单位。 */
 /** 字段 → 展示值（文案一律走 tr，故留在 UI 层；字段清单与判定在 effective-pending.ts）。 */
-const NEXT_ENTRY_FMT: Record<string, (v: unknown) => string> = {
-  interruptLevel: (v) => tr(v === 1 ? 'sev1' : v === 2 ? 'sev2' : 'sev0'),
-  bargeInMode: (v) => tr(v === 'auto' ? 'bargeInAuto' : v === 'manual' ? 'bargeInManual' : 'bargeInDetect'),
-  echoGateDb: (v) => `${v} ${tr('unitDb')}`,
-  autoResume: (v) => (v ? tr('valueOn') : tr('valueOff')),
-  wakeWord: (v) => (v ? tr('valueQuoted').replace('{value}', String(v)) : tr('valueOff')),
-  toolBeep: (v) => (v ? tr('valueOn') : tr('valueOff')),
-  captionFontSize: (v) => tr(v === 1 ? 'captionSizeM' : v === 2 ? 'captionSizeL' : v === 3 ? 'captionSizeXL' : 'captionSizeS'),
-  captionMaxWidth: (v) => tr(v === 0 ? 'captionWidth50' : v === 2 ? 'captionWidth90' : 'captionWidth70'),
-  backchannelYield: (v) => (v ? tr('valueOn') : tr('valueOff')),
-  yieldMs: (v) => `${v} ${tr('unitMs')}`,
-  bargeInSalvage: (v) => (v ? tr('valueOn') : tr('valueOff')),
-  llmCorrect: (v) => (v ? tr('valueOn') : tr('valueOff')),
-  idleTimeoutMinutes: (v) => `${v} ${tr('unitMin')}`,
-}
+const NEXT_ENTRY_FMT: Record<string, (v: unknown) => string> = {}
 
 /** 生效提示块：列出「下次进入语音模式才生效」的字段（tier④，NEXT_ENTRY_FIELDS）中
  *  已存值与运行态当前值不一致的项——用户视角＝这几项改了但还没生效。
@@ -1509,6 +1782,7 @@ const ENGINE_NAME: Record<TtsEngineKind, () => string> = {
   edge: () => tr('engineEdge'),
   openai: () => tr('engineOpenai'),
   mimo: () => tr('engineMimo'),
+  deepseek: () => tr('engineDeepSeek'),
 }
 
 /** 引擎徽标：edge=官方免费云通道 / 第三方托管 / 本地。 */
@@ -1797,9 +2071,11 @@ function ModelStatusView(): React.ReactElement {
 export function VoiceSettingsCard({
   scope,
   defaultOpen = false,
+  sessionDirectory,
 }: {
   scope: ScopeController
   defaultOpen?: boolean
+  sessionDirectory?: () => Array<{ id: string; title: string }>
 }): React.ReactElement {
   // A4 审计 Minor：卡片同时注册 settings.section 与 plugin.item，固定 id 会重复 → useId。
   const cardBodyId = React.useId()
@@ -2006,71 +2282,78 @@ export function VoiceSettingsCard({
             {tab === 'input' ? (
               <div role="tabpanel" aria-label={tr('segInput')}>
                 <GroupTitle first>{tr('secInteraction')}</GroupTitle>
-                <Row name="mode" desc={tr('descMode')}>
-                  <SegGroup
-                    score={scope}
-                    field="mode"
-                    value={value.mode}
-                    options={[
-                      { v: 'toggle', label: tr('modeToggle') },
-                      { v: 'hold', label: tr('modeHold') },
-                      { v: 'once', label: tr('modeOnce') },
-                    ]}
-                  />
-                  <span style={{ fontSize: 11.5, lineHeight: '17px', color: t.term }}>
-                    {value.mode === 'hold'
-                      ? IS_MAC_UI
-                        ? tr('modeInlineHoldMac')
-                        : tr('modeInlineHold')
-                      : value.mode === 'once'
-                        ? tr('modeInlineOnce')
-                        : IS_MAC_UI
-                          ? tr('modeInlineToggleMac')
-                          : tr('modeInlineToggle')}
-                  </span>
+                <Row name="backgroundListening" desc={tr('descBackgroundListening')}>
+                  <CheckRow field="backgroundListening" checked={value.backgroundListening === true} score={scope} />
                 </Row>
-                <Row name="wakeWord" desc={tr('descWakeWord')}>
-                  <TextField score={scope} field="wakeWord" value={value.wakeWord ?? ''} placeholder={tr('wakePlaceholder')} />
+                <Row name="followUpWindowMs" desc={tr('descFollowUpWindow')}>
+                  <NumberField score={scope} field="followUpWindowMs" value={value.followUpWindowMs ?? 10000} min={1000} max={60000} step={1000} />
                 </Row>
-                <Row name="autoSend" desc={tr('descAutoSend')}>
-                  <CheckRow field="autoSend" checked={value.autoSend !== false} score={scope} />
+                <Row name="previewMs" desc={tr('descPreviewMs')}>
+                  <NumberField score={scope} field="previewMs" value={value.previewMs ?? 2000} min={0} max={10000} step={100} />
                 </Row>
                 <GroupTitle>{tr('secInterrupt')}</GroupTitle>
-                <Row name="interruptLevel" desc={tr('descInterrupt')}>
+                <Row name="interruptMode" desc={tr('descInterruptMode')}>
                   <SegGroup
                     score={scope}
-                    field="interruptLevel"
-                    value={value.interruptLevel}
+                    field="interruptMode"
+                    value={value.interruptMode ?? 'open'}
                     options={[
-                      { v: 0, label: tr('sev0') },
-                      { v: 1, label: tr('sev1') },
-                      { v: 2, label: tr('sev2') },
+                      { v: 'open', label: tr('interruptOpen') },
+                      { v: 'hold', label: tr('interruptHold') },
+                      { v: 'off', label: tr('interruptOff') },
                     ]}
                   />
                 </Row>
-                <Row name="bargeInMode" desc={tr('descBargeIn')}>
+                <Row name="runningMessageMode" desc={tr('descRunningMessageMode')}>
                   <SegGroup
                     score={scope}
-                    field="bargeInMode"
-                    value={value.bargeInMode}
+                    field="runningMessageMode"
+                    value={value.runningMessageMode ?? 'steer'}
                     options={[
-                      { v: 'detect', label: tr('bargeInDetect') },
-                      { v: 'auto', label: tr('bargeInAuto') },
-                      { v: 'manual', label: tr('bargeInManual') },
+                      { v: 'steer', label: tr('runningSteer') },
+                      { v: 'queue', label: tr('runningQueue') },
+                      { v: 'cancel', label: tr('runningCancel') },
                     ]}
                   />
-                  <span style={{ fontSize: 11.5, lineHeight: '17px', color: t.term }}>
-                    {value.bargeInMode === 'auto'
-                      ? tr('bargeInInlineAuto')
-                      : value.bargeInMode === 'manual'
-                        ? IS_MAC_UI
-                          ? tr('bargeInInlineManualMac')
-                          : tr('bargeInInlineManual')
-                        : tr('bargeInInlineDetect')}
-                  </span>
                 </Row>
                 <Row name="silenceMs" desc={tr('descSilence')}>
                   <NumberField score={scope} field="silenceMs" value={value.silenceMs ?? 1500} min={500} max={30000} step={100} />
+                </Row>
+                <GroupTitle>{tr('secRecognition')}</GroupTitle>
+                <Row name="asrBackend" desc={tr('descAsrBackend')}>
+                  <SegGroup
+                    score={scope}
+                    field="asrBackend"
+                    value={value.asrBackend ?? 'deepseek'}
+                    options={[
+                      { v: 'deepseek', label: tr('asrBackendDeepSeek') },
+                      { v: 'local', label: tr('asrBackendLocal') },
+                    ]}
+                  />
+                </Row>
+                <Row name="allowLocalFallback" desc={tr('descAllowLocalFallback')}>
+                  <CheckRow field="allowLocalFallback" checked={value.allowLocalFallback === true} score={scope} />
+                </Row>
+                <GroupTitle>{tr('secWake')}</GroupTitle>
+                <Row name="wakeNames" desc={tr('descWakeNames')}>
+                  <WakeNamesSection sessionDirectory={sessionDirectory} />
+                </Row>
+                <Row name="defaultTargetSession" desc={tr('descDefaultTargetSession')}>
+                  <select
+                    value={String(value.defaultTargetSession ?? '')}
+                    onChange={(e) => {
+                      const next = e.target.value
+                      void Promise.resolve(scope.set('defaultTargetSession', next)).then((ok) => notifySettingsChanged('defaultTargetSession', ok))
+                    }}
+                    style={{ ...inputStyle, width: '100%', maxWidth: 420 }}
+                  >
+                    <option value="">{tr('defaultTargetNoneOption')}</option>
+                    {sessionsForTarget(sessionDirectory, value.defaultTargetSession).map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.title || s.id}
+                      </option>
+                    ))}
+                  </select>
                 </Row>
                 <GroupTitle>{tr('secShortcut')}</GroupTitle>
                 <Row name="shortcut" desc={tr('descShortcut')}>
@@ -2119,7 +2402,7 @@ export function VoiceSettingsCard({
                   <SegGroup
                     score={scope}
                     field="readAloud"
-                    value={value.readAloud ?? 'voice'}
+                    value={value.readAloud ?? 'off'}
                     options={[
                       { v: 'voice', label: tr('readAloudVoice') },
                       { v: 'always', label: tr('readAloudAlways') },
@@ -2247,6 +2530,10 @@ export function VoiceSettingsCard({
                     ) : null}
                   </>
                 )}
+                {engine === 'deepseek' ? (
+                  <div style={{ fontSize: 12, lineHeight: '18px', color: t.term, padding: '4px 0' }}>{tr('deepseekVoiceNote')}</div>
+                ) : (
+                  <>
                 <Row
                   name="voice"
                   desc={
@@ -2286,6 +2573,8 @@ export function VoiceSettingsCard({
                 <Row name="rate" desc={tr('descRate')}>
                   <NumberField score={scope} field="rate" value={value.rate ?? 1.1} min={0.5} max={2} step={0.1} />
                 </Row>
+                  </>
+                )}
                 {/* 引擎实时状态 + 一键测试朗读（遵循「选服务 → 配密钥与音色 → 一键验证」的自然因果顺序）。 */}
                 <div
                   style={{
@@ -2343,26 +2632,24 @@ export function VoiceSettingsCard({
                 <Row name="showStatusBar" desc={tr('descShowStatusBar')}>
                   <CheckRow field="showStatusBar" checked={value.showStatusBar !== false} score={scope} />
                 </Row>
-                <Row name="autoResume" desc={tr('descAutoResume')}>
-                  <CheckRow field="autoResume" checked={Boolean(value.autoResume)} score={scope} />
-                </Row>
                 <Row name="toolBeep" desc={tr('descToolBeep')}>
                   <CheckRow field="toolBeep" checked={Boolean(value.toolBeep)} score={scope} />
-                </Row>
-                <Row name="idleTimeoutMinutes" desc={tr('descIdle')}>
-                  <NumberField score={scope} field="idleTimeoutMinutes" value={value.idleTimeoutMinutes ?? 5} min={1} max={120} step={1} />
                 </Row>
               </div>
             ) : null}
             {tab === 'advanced' ? (
               <div role="tabpanel" aria-label={tr('segAdvanced')}>
                 <GroupTitle first>{tr('secRecognition')}</GroupTitle>
-                <Row name="senseVoice" desc={tr('descSenseVoice')}>
-                  <CheckRow field="senseVoice" checked={value.senseVoice !== false} score={scope} />
-                </Row>
-                <Row name="senseITN" desc={tr('descSenseITN')}>
-                  <CheckRow field="senseITN" checked={value.senseITN !== false} score={scope} />
-                </Row>
+                {(value.asrBackend === 'local' || value.allowLocalFallback === true) && (
+                  <>
+                    <Row name="senseVoice" desc={tr('descSenseVoice')}>
+                      <CheckRow field="senseVoice" checked={value.senseVoice === true} score={scope} />
+                    </Row>
+                    <Row name="senseITN" desc={tr('descSenseITN')}>
+                      <CheckRow field="senseITN" checked={value.senseITN !== false} score={scope} />
+                    </Row>
+                  </>
+                )}
                 <Row name="spokenFormat" desc={tr('descSpokenFormat')}>
                   <CheckRow field="spokenFormat" checked={value.spokenFormat !== false} score={scope} />
                 </Row>

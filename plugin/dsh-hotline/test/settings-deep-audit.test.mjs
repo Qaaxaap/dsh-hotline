@@ -868,17 +868,17 @@ try {
       activateTab(root, STRINGS.zh.segInput)
       await flush()
 
-      // autoSend 在「语音输入」段；senseVoice/spokenFormat 在「高级」段（默认 true 必须勾选）
-      const checkDefaultTrue = (labelKey) => {
+      // v1：backgroundListening / allowLocalFallback 默认未勾选；spokenFormat 默认勾选。
+      const checkDefault = (labelKey, expected) => {
         const cb = findAll(root.tree, (n) => n.type === 'input' && n.props.type === 'checkbox' && n.props['aria-label'] === STRINGS.zh[labelKey])[0]
         assert.ok(cb, '应找到 ' + labelKey + ' 复选框')
-        assert.equal(cb.props.checked, true, labelKey + ' 在 value 为 undefined 时必须默认勾选')
+        assert.equal(cb.props.checked, expected, labelKey + ' 在 value 为 undefined 时默认值不符')
       }
-      checkDefaultTrue('autoSendLabel')
+      checkDefault('backgroundListeningLabel', false)
+      checkDefault('allowLocalFallbackLabel', false)
       activateTab(root, STRINGS.zh.segAdvanced)
       await flush()
-      checkDefaultTrue('senseVoiceLabel')
-      checkDefaultTrue('spokenFormatLabel')
+      checkDefault('spokenFormatLabel', true)
 
       // asrReplacements === undefined 不得误报损坏且添加按钮可用
       assert.equal(textOf(root.tree).includes(STRINGS.zh.replUnreadable), false, 'undefined 纠错表不得误报为损坏')

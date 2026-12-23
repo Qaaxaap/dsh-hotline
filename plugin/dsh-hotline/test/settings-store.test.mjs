@@ -495,8 +495,8 @@ t('client inject 不含 settingsScope', () => {
   assert.ok(!m[1].includes('settingsScope'), `inject 含 settingsScope：${m[1]}`)
   assert.ok(m[1].includes('slots') && m[1].includes('sessions'))
 })
-t('client 设置卡片：新旧槽位都注册，数据面按 settingsScope 有无分流', () => {
-  assert.ok(clientSrc.includes("get?.('settingsScope')"))
+t('client 设置卡片：0.3.x 槽位都注册，数据面统一走插件 /settings', () => {
+  assert.ok(!clientSrc.includes("get?.('settingsScope')"), '0.3.x 不应再走旧 settingsScope')
   assert.ok(clientSrc.includes("'settings.plugin.item'"))
   assert.ok(clientSrc.includes("'plugins.bundle.config'"))
   assert.ok(clientSrc.includes('createHttpScope()'))
@@ -505,8 +505,8 @@ t('host 不直接属性访问 ctx.profileContext（必须 ctx.get 可选查找�
   assert.ok(!/ctx\.profileContext/.test(indexSrc), '发现 ctx.profileContext 直接访问')
   assert.ok(indexSrc.includes("get?.('profileContext')"))
 })
-t('host 首次运行迁移旧设置（覆盖层不存在时才迁，落盘后以覆盖层为准）', () => {
-  assert.ok(indexSrc.includes('readLegacyVoiceSettings(') && indexSrc.includes('if (!loaded.exists)'))
+t('host 不再读取旧设置文件（v1 按全新插件处理）', () => {
+  assert.ok(!indexSrc.includes('readLegacyVoiceSettings('), '不得再迁移旧 hotline: 段')
 })
 t('host 注册了 /settings 路由且写入受跨源与大小限制保护', () => {
   const i = indexSrc.indexOf('path: `${base}/settings`')

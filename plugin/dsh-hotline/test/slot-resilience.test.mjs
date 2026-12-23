@@ -92,12 +92,13 @@ writeFileSync(
 export const useEffect = () => {}
 export const useRef = () => ({ current: null })
 export const useState = () => [null, () => {}]
+export const useSyncExternalStore = (_sub, get) => get()
 export const createElement = (Comp, props) => ({ Comp, props })
 export const Fragment = 'fragment'
 export const createContext = () => ({ Provider: () => null, Consumer: () => null })
 export const memo = (x) => x
 export const forwardRef = (x) => x
-export default { useEffect, useRef, useState, createElement, Fragment, createContext, memo, forwardRef }
+export default { useEffect, useRef, useState, useSyncExternalStore, createElement, Fragment, createContext, memo, forwardRef }
 `,
 )
 const asrStub = join(tmp, 'asr-stub.mjs')
@@ -159,6 +160,17 @@ export const errorText = (_b, k) => k
 `,
 )
 
+const voiceControllerStub = join(tmp, 'voice-controller-stub.mjs')
+writeFileSync(
+  voiceControllerStub,
+  `
+export function createVoiceController() {
+  const state = { connected: false, boot: { showStatusBar: true, showCaptions: true, wakeNames: [], defaultTargetSession: '', readAloud: 'off', shortcut: 'Ctrl+Shift+V' }, voiceMode: false, activeSessionId: null, phase: 'off', awake: false, awakeUntil: null, currentTargets: [], targetSource: 'none', wakeName: null, speakingSessions: [], kws: { state: 'idle', errorCode: null, keywords: [], progress: null, downloading: null }, collector: false, captureStarting: false, captureError: null, preview: null, notice: null, levels: [], playing: false, playingCaption: null, captionHistory: [], captionLinger: false, pttHeld: false, ttsError: null, sseDown: false, versionMismatch: null, aecOn: null, replayLast: null }
+  return { getState: () => state, subscribe: () => () => {}, start() {}, dispose() {}, bindSession() {}, releaseSession() {}, currentSessionId: () => null, refreshConfig: async () => {}, toggleVoiceMode: async () => {}, stopReading: async () => {}, cancelPreview: async () => {}, skipAudio() {}, dismissCaption() {}, holdCaptionLinger() {}, replayLast() {}, patchSetting: async () => {}, setDefaultTarget: async () => {}, getSessions: () => [], setSessionDirectory() {}, menuAction: async () => {}, playBeep() {}, warmAudio() {}, updateNotice() {}, menuFocusIndex: () => 0, clampMenuRect: () => ({ dx: 0, dy: 0, w: 0 }) }
+}
+`,
+)
+
 const clientBundle = join(tmp, 'client.bundle.mjs')
 await build({
   entryPoints: [join(here, '..', 'src', 'client.tsx')],
@@ -184,6 +196,7 @@ await build({
           '\\./settings-form\\.tsx$': settingsFormStub,
           '\\./i18n\\.ts$': i18nStub,
           '\\./error-text\\.ts$': i18nStub,
+          '\\./voice-controller\\.ts$': voiceControllerStub,
         }
         b.onResolve({ filter: /\.\.?\/(asr|aec|resample|fixture-recorder|i18n|error-text)\.ts$/ }, (args) => {
           for (const [pat, target] of Object.entries(map)) {
@@ -191,6 +204,7 @@ await build({
           }
         })
         b.onResolve({ filter: /\.\.?\/(settings-form)\.tsx$/ }, () => ({ path: settingsFormStub }))
+        b.onResolve({ filter: /\.\.?\/voice-controller\.ts$/ }, () => ({ path: voiceControllerStub }))
       },
     },
   ],
