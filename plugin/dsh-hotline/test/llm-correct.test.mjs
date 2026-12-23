@@ -438,77 +438,26 @@ await t('wiring：host /correct 路由存在（loopback+跨源守卫+collectBody
   assert.ok(win.includes('normalizePromptLang(parsed.lang)'), 'lang 未走 normalizePromptLang（内联 === 会误判 en-US/zh-CN）')
 })
 
-await t('wiring：llmCorrect 设置十站（interface/默认/DESC/zod×2/fromConfig×2/config 响应）', () => {
-  assert.ok((schemaSrc.match(/llmCorrect: boolean/g) ?? []).length === 2, 'interface 两处缺（VoiceSettingsValue + Config）')
+await t('wiring：llmCorrect 设置与 host 发送前纠错', () => {
+  assert.ok((schemaSrc.match(/llmCorrect: boolean/g) ?? []).length === 2, 'VoiceSettingsValue + Config 缺 llmCorrect')
   assert.ok(schemaSrc.includes('llmCorrect: false,'), '默认值缺')
   assert.ok(schemaSrc.includes('llmCorrect: en.descLlmCorrect,'), 'DESC 缺')
-  assert.ok((schemaSrc.match(/llmCorrect: z/g) ?? []).length === 2, 'zod 两处（settings schema + boot schema）缺失')
-  assert.ok((indexSrc.match(/bargeInSalvage, llmCorrect,/g) ?? []).length === 2, 'fromConfig 解构+返回两处缺')
-  assert.ok(indexSrc.includes('llmCorrect: vset.llmCorrect,'), '/config 响应透传缺')
+  assert.ok((schemaSrc.match(/llmCorrect: z/g) ?? []).length === 2, '两处 schema 缺 llmCorrect')
+  const listenerSrc = readFileSync(join(root, 'src', 'listener.ts'), 'utf8')
+  assert.ok(listenerSrc.includes('deps.correctText(text)'), 'listener 未调用 correctText')
+  assert.ok(indexSrc.includes('vset.llmCorrect ? await correctText(ctx, text, activeVoiceLang) : text'), 'index 未按 llmCorrect 开关接线')
 })
 
-await t('wiring：strings 双语 label+desc', () => {
+await t('wiring：strings 双语 label+desc 与 settings-form Row', () => {
   assert.ok(stringsSrc.includes("llmCorrectLabel: 'LLM 纠错'"), 'zh label 缺')
   assert.ok(stringsSrc.includes("llmCorrectLabel: 'LLM correction'"), 'en label 缺')
   assert.ok(stringsSrc.includes('descLlmCorrect:'), 'desc 缺')
-})
-
-await t('wiring：settings-form 显式 Row', () => {
   assert.ok(formSrc.includes('name="llmCorrect"'), '设置面板缺 Row')
 })
 
-await t('wiring：client 四站（DEFAULT_BOOT/VoiceBootConfig/bootNow/fetchConfig）+ correctDraft', () => {
-  assert.ok((clientSrc.match(/llmCorrect: false/g) ?? []).length === 2, 'DEFAULT_BOOT+bootNow 缺')
-  assert.ok(clientSrc.includes('llmCorrect: boolean'), 'VoiceBootConfig 缺')
-  assert.ok(clientSrc.includes('llmCorrect: c.llmCorrect === true,'), 'fetchConfig 缺（=== true：默认关）')
-  const idx = clientSrc.indexOf('const correctDraft =')
-  assert.ok(idx >= 0, '缺 correctDraft')
-  const win = clientSrc.slice(idx, idx + 900)
-  assert.ok(win.includes('/correct'), 'correctDraft 未打 /correct')
-  assert.ok(win.includes('AbortSignal.timeout'), 'correctDraft 缺超时')
+await t('wiring：客户端不再做纠错/草稿提交（发送与纠错都归 host）', () => {
+  assert.ok(!clientSrc.includes('correctDraft'), 'client 不应再有 correctDraft')
+  assert.ok(!clientSrc.includes('submitDraftNow'), 'client 不应再有 submitDraftNow')
+  const controllerSrc = readFileSync(join(root, 'src', 'voice-controller.ts'), 'utf8')
+  assert.ok(!controllerSrc.includes('correctDraft'), 'controller 不应再做纠错')
 })
-
-await t('wiring：submitDraftNow 纠错预步（默认关才走+命令不纠错+失败回退 runSubmit）', () => {
-  const idx = clientSrc.indexOf("bootNow().llmCorrect === true")
-  assert.ok(idx >= 0, '缺纠错分支条件')
-  // 窗口取到纠错分支结束（下一个 '}, AUTO_SEND' 定时器注册处）而非固定长度：
-  // client 侧有效性复核块在历次审查中逐轮增厚，固定窗口会把 runSubmit 切在窗外。
-  const branchEnd = clientSrc.indexOf('}, AUTO_SEND', idx)
-  const win = clientSrc.slice(idx - 100, branchEnd > idx ? branchEnd : idx + 400)
-  assert.ok(win.includes("draftSnapshot.startsWith('/')"), '命令草稿未排除（会绕过宿主 adjudication）')
-  assert.ok(win.includes('correctDraft(draftSnapshot).then'), '未走 correctDraft')
-  assert.ok(win.includes('runSubmit(finalText)'), '未回退 runSubmit（纠错失败=不发送）')
-})
-
-await t('wiring 顺序（审查 I4）：纠错分支 correctDraft.then 后必须 return（删 return=双发）', () => {
-  const idx = clientSrc.indexOf('correctDraft(draftSnapshot).then')
-  assert.ok(idx >= 0, '缺纠错调用')
-  const win = clientSrc.slice(idx, idx + 1400)
-  const runIdx = win.indexOf('runSubmit(finalText)')
-  assert.ok(runIdx >= 0, 'then 内未调 runSubmit')
-  const returnIdx = win.indexOf('return', runIdx)
-  assert.ok(returnIdx > runIdx, 'then 之后缺 return——纠错路径会 fall-through 到立即 runSubmit(draftSnapshot)（双发）')
-  const tail = win.slice(returnIdx)
-  assert.ok(tail.includes('runSubmit(draftSnapshot)'), 'then+return 之后未见非纠错路径的 runSubmit(draftSnapshot)')
-})
-
-await t('wiring（审查 I1）：纠错 then 内必须有效性复核（RTT 内退出/改写 → 放弃发送）', () => {
-  const idx = clientSrc.indexOf('correctDraft(draftSnapshot).then')
-  const win = clientSrc.slice(idx, idx + 1400)
-  assert.ok(win.includes('submitInFlightRef.current'), '缺在途标记复核——退出/打字/抢占后幽灵提交')
-  // 草稿未变复核：早年为 !== 写法，Issue #15 UX-I2 起收敛为 valid 表达式里的
-  // === 判断（语义等价：任一条件不成立即放弃发送）。两种写法都接受。
-  assert.ok(
-    win.includes("draftRef.current.trim() !== draftSnapshot") || /draftRef\.current\.trim\(\) === draftSnapshot/.test(win),
-    '缺草稿未变复核——用户改写后旧 snapshot 覆盖用户文本',
-  )
-})
-
-await t('wiring（审查 I2）：steer 守卫基线按写回是否落地取（wroteBack）', () => {
-  const idx = clientSrc.indexOf('wroteBack')
-  assert.ok(idx >= 0, '缺写回成功跟踪')
-  assert.ok(clientSrc.includes('wroteBack = true'), '写回成功未记录')
-  assert.ok(clientSrc.includes('wroteBack ? snapshot : draftSnapshot'), '守卫基线未按写回落地与否分流——写回失败时已发消息与原文草稿并存')
-})
-
-console.log(`\nllm-correct：${passed} 项通过`)

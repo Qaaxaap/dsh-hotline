@@ -1,5 +1,5 @@
 /**
- * 「下次进入语音模式才生效」的字段清单与判定（Issue #15 批 6，2026-11-19 抽出为纯模块）。
+ * 「下次进入语音模式才生效」的字段清单与判定（Issue #15 批 6 抽出；v1 的设置均由 host 即时读取，清单为空；保留纯函数供未来需要时使用）。
  *
  * 为什么抽出来：原先这段逻辑内联在 settings-form.tsx 里，只能靠"源码含某字符串"式断言，
  * T6 审查指出 **EffectivePending 的真实计算从未被测**——真要把 != 写成 ==、或把 ready 门控
@@ -16,21 +16,7 @@ export interface PendingField {
   label: string
 }
 
-export const NEXT_ENTRY_FIELD_SPECS: readonly PendingField[] = [
-  { key: 'interruptLevel', label: 'interruptLevelLabel' },
-  { key: 'bargeInMode', label: 'bargeInModeLabel' },
-  { key: 'echoGateDb', label: 'echoGateDbLabel' },
-  { key: 'autoResume', label: 'autoResumeLabel' },
-  { key: 'wakeWord', label: 'wakeWordLabel' },
-  { key: 'toolBeep', label: 'toolBeepLabel' },
-  { key: 'captionFontSize', label: 'captionFontSizeLabel' },
-  { key: 'captionMaxWidth', label: 'captionMaxWidthLabel' },
-  { key: 'backchannelYield', label: 'backchannelYieldLabel' },
-  { key: 'yieldMs', label: 'yieldMsLabel' },
-  { key: 'bargeInSalvage', label: 'bargeInSalvageLabel' },
-  { key: 'llmCorrect', label: 'llmCorrectLabel' },
-  { key: 'idleTimeoutMinutes', label: 'idleTimeoutMinutesLabel' },
-]
+export const NEXT_ENTRY_FIELD_SPECS: readonly PendingField[] = []
 
 /**
  * 计算"已保存但尚未生效"的字段。
